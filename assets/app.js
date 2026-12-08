@@ -9,7 +9,18 @@ const OLD_KEY = "synapse.…s.v1";
 const GENERAL = "general";
 const SEVERITIES = ["low", "medium", "high", "blocker"];
 const SEV_RANK = { low: 0, medium: 1, high: 2, blocker: 3 };
-const DEFAULT_CATEGORIES = ["Gameplay", "Crash / stability", "Networking", "UI / HUD"];
+const DEFAULT_CATEGORIES = [
+  { name: "Gameplay", color: "#98c379" },
+  { name: "Crash / stability", color: "#e06c75" },
+  { name: "Networking", color: "#61afef" },
+  { name: "UI / HUD", color: "#c678dd" },
+];
+/* Palette for user-created labels. Severity colors are fixed in CSS and
+   deliberately outside user control. */
+const LABEL_COLORS = ["#98c379", "#e06c75", "#61afef", "#c678dd", "#e5c07b",
+                      "#56b6c2", "#d19a66", "#ff79c6", "#8f9da8"];
+const safeColor = (c, fallback) =>
+  (LABEL_COLORS.includes(c) ? c : (LABEL_COLORS.includes(fallback) ? fallback : LABEL_COLORS[0]));
 
 const uid = () =>
   (crypto.randomUUID ? crypto.randomUUID() : "id-" + Date.now() + "-" + Math.random().toString(36).slice(2));
@@ -49,16 +60,32 @@ function normalizeV2(data) {
     version: 2,
     playtests: (data.playtests || []).map(normalizePlaytest),
     issues: (data.issues || []).map(normalizeIssue),
-    categories: Array.isArray(data.categories) && data.categories.length
-      ? [...new Set(data.categories.map(c => String(c).trim()).filter(Boolean))]
-      : DEFAULT_CATEGORIES.slice(),
+    categories: normalizeCategories(data.categories),
   };
+}
+
+/* Categories are {name, color} records. Plain strings from older saves or
+   hand-made imports are accepted and given palette colors. */
+function normalizeCategories(raw) {
+  const list = Array.isArray(raw) && raw.length ? raw : DEFAULT_CATEGORIES;
+  const out = [];
+  for (const c of list) {
+    const obj = c && typeof c === "object" ? c : { name: c };
+    const name = String(obj.name || "").trim();
+    if (!name) continue;
+    if (out.some(x => x.name.toLowerCase() === name.toLowerCase())) continue;
+    out.push({
+      name,
+      color: LABEL_COLORS.includes(obj.color) ? obj.color : LABEL_COLORS[out.length % LABEL_COLORS.length],
+    });
+  }
+  return out.length ? out : DEFAULT_CATEGORIES.map(o => ({ ...o }));
 }
 
 /* v1 kept issues nested inside playtests and used a pseudo playtest with
    kind "general" for the general log. Flatten both into v2 records. */
 function migrateFromV1(v1) {
-  const out = { version: 2, playtests: [], issues: [], categories: DEFAULT_CATEGORIES.slice() };
+  const out = { version: 2, playtests: [], issues: [], categories: DEFAULT_CATEGORIES.map(o => ({ ...o })) };
   for (const pt of v1.playtests || []) {
     const isGen = pt.kind === "general" || pt.id === GENERAL;
     const pid = isGen ? null : (pt.id || uid());
@@ -110,6 +137,10 @@ function todayISO() { return new Date().toISOString().slice(0, 10); }
 const sourceName = id => (id === GENERAL ? "General" : (byId(id) ? byId(id).name : "Removed playtest"));
 const issuesOf = sourceId => state.issues.filter(i => i.sourceId === sourceId);
 const catName = c => c || "Uncategorized";
+const catColor = name => {
+  const hit = state.categories.find(c => c.name === name);
+  return hit ? hit.color : "#9a9a9a";
+};
 
 function esc(s) {
   return String(s).replace(/[&<>"']/g, c => ({
@@ -194,25 +225,25 @@ function playtestsSidebarHTML() {
 
 function issuesSidebarHTML() {
   const f = ui.filter;
-  const row = (group, value, label, count, extra = "") => `
+  const row = (group, value, label, count, extra = "", dot = "") => `
     <button type="button" class="filt${f[group] === value ? " on" : ""}"
             data-action="filter" data-group="${group}" data-value="${esc(value)}">
-      <span>${esc(label)}</span>
+      ${dot ? `<span class="cat-dot" style="background:${dot}"></span>` : ""}<span>${esc(label)}</span>
       <span class="filt-right"><span class="filt-count">${count}</span>${extra}</span>
     </button>`;
 
   const cats = [
     row("category", "all", "All issues", state.issues.length),
     ...state.categories.map(c => {
-      const inUse = state.issues.some(i => i.category === c);
+      const inUse = state.issues.some(i => i.category === c.name);
       const tools = `
         <span class="filt-tools">
-          <span class="icon-btn" data-action="rename-category" data-name="${esc(c)}" title="Rename category">✎</span>
-          <span class="icon-btn" data-action="delete-category" data-name="${esc(c)}" title="${inUse ? "Issues move to Uncategorized" : "Delete category"}">${inUse ? "!" : "✕"}</span>
+          <span class="icon-btn" data-action="rename-category" data-name="${esc(c.name)}" title="Rename category or change its color">✎</span>
+          <span class="icon-btn" data-action="delete-category" data-name="${esc(c.name)}" title="${inUse ? "Issues move to Uncategorized" : "Delete category"}">${inUse ? "!" : "✕"}</span>
         </span>`;
-      return row("category", c, c, state.issues.filter(i => i.category === c).length, tools);
+      return row("category", c.name, c.name, state.issues.filter(i => i.category === c.name).length, tools, c.color);
     }),
-    row("category", "", "Uncategorized", state.issues.filter(i => !i.category).length),
+    row("category", "", "Uncategorized", state.issues.filter(i => !i.category).length, "", "#6a6a6a"),
   ].join("");
 
   const sources = [
@@ -233,6 +264,11 @@ function issuesSidebarHTML() {
         <input name="name" placeholder="New category name" maxlength="40" aria-label="New category">
         <button type="submit" class="btn">Add</button>
       </form>
+      <div class="swatch-row" aria-label="New category color">
+        ${LABEL_COLORS.map(col => `
+          <span class="swatch${(ui.newCatColor || LABEL_COLORS[0]) === col ? " on" : ""}"
+                style="background:${col}" data-action="pick-newcat-color" data-color="${col}" title="${col}"></span>`).join("")}
+      </div>
       <div class="pl-group">Sources</div>
       ${sources}
     </nav>`;
@@ -365,7 +401,7 @@ function issueCardHTML(issue) {
   const thumbs = issue.images.map(img =>
     `<img class="thumb" src="${img.dataUrl}" alt="${esc(img.name || "issue image")}"
           data-action="lightbox" data-src="${img.dataUrl}">`).join("");
-  const catOpts = ["", ...state.categories].map(c =>
+  const catOpts = ["", ...state.categories.map(c => c.name)].map(c =>
     `<option value="${esc(c)}" ${issue.category === c ? "selected" : ""}>${esc(catName(c))}</option>`).join("");
   const srcOpts = [GENERAL, ...state.playtests.map(p => p.id)].map(id =>
     `<option value="${id}" ${issue.sourceId === id ? "selected" : ""}>${esc(sourceName(id))}</option>`).join("");
@@ -373,7 +409,7 @@ function issueCardHTML(issue) {
   return `
     <div class="issue-card ${issue.status}${open ? " open" : ""}">
       <button class="issue-head" type="button" data-action="expand-issue" data-id="${issue.id}">
-        <span class="chip category">${esc(catName(issue.category))}</span>
+        <span class="chip category"${issue.category ? ` style="border-color:${catColor(issue.category)}; color:${catColor(issue.category)}"` : ""}>${esc(catName(issue.category))}</span>
         <span class="issue-title">${esc(issue.title)}</span>
         <span class="chip source">${esc(sourceName(issue.sourceId))}</span>
         <span class="issue-meta">${fmtDate(issue.created, { month: "short", day: "numeric" })}${issue.images.length ? ` · ${issue.images.length} img` : ""}${issue.consoleLog ? " · console" : ""}</span>
@@ -449,18 +485,29 @@ function playtestModal(pt) {
 }
 
 function renameCategoryModal(old) {
+  const cat = state.categories.find(c => c.name === old);
+  const cur = cat ? cat.color : LABEL_COLORS[0];
   openDialog(`
     <h3>Rename category</h3>
     <form data-form="rename-category">
+      <input type="hidden" name="color" id="rename-color" value="${cur}">
       <div class="field">
         <label for="cat-rename">Category name</label>
         <input id="cat-rename" name="name" maxlength="60" required
                placeholder="e.g. Level design" value="${esc(old)}">
       </div>
+      <div class="field">
+        <label>Color</label>
+        <div class="swatch-row">
+          ${LABEL_COLORS.map(col => `
+            <span class="swatch${col === cur ? " on" : ""}"
+                  style="background:${col}" data-action="pick-rename-color" data-color="${col}" title="${col}"></span>`).join("")}
+        </div>
+      </div>
       <p class="dialog-hint">Issues filed under this category move to the new name.</p>
       <div class="dialog-actions">
         <button type="button" class="btn" data-action="close-modal">Cancel</button>
-        <button type="submit" class="btn btn-accent">Rename</button>
+        <button type="submit" class="btn btn-accent">Save</button>
       </div>
     </form>`);
   modalRoot.__renameOld = old;
@@ -472,7 +519,7 @@ function renameCategoryModal(old) {
 function issueModal(defaultSource) {
   const srcOpts = [GENERAL, ...state.playtests.map(p => p.id)].map(id =>
     `<option value="${id}" ${id === defaultSource ? "selected" : ""}>${esc(sourceName(id))}</option>`).join("");
-  const catOpts = ["", ...state.categories].map(c =>
+  const catOpts = ["", ...state.categories.map(c => c.name)].map(c =>
     `<option value="${esc(c)}">${esc(catName(c))}</option>`).join("");
 
   openDialog(`
@@ -648,12 +695,21 @@ document.body.addEventListener("click", e => {
   } else if (action === "rename-category") {
     e.stopPropagation();
     renameCategoryModal(el.dataset.name);
+  } else if (action === "pick-rename-color") {
+    e.stopPropagation();
+    document.getElementById("rename-color").value = el.dataset.color;
+    el.closest(".swatch-row").querySelectorAll(".swatch")
+      .forEach(s => s.classList.toggle("on", s === el));
+  } else if (action === "pick-newcat-color") {
+    e.stopPropagation();
+    ui.newCatColor = el.dataset.color;
+    render();
   } else if (action === "delete-category") {
     e.stopPropagation();
     const name = el.dataset.name;
     const inUse = state.issues.filter(i => i.category === name).length;
     if (inUse && !confirm(`"${name}" is used by ${inUse} issue(s). They will become Uncategorized.`)) return;
-    state.categories = state.categories.filter(c => c !== name);
+    state.categories = state.categories.filter(c => c.name !== name);
     state.issues.forEach(i => { if (i.category === name) i.category = ""; });
     if (ui.filter.category === name) ui.filter.category = "all";
     save();
@@ -757,8 +813,11 @@ document.body.addEventListener("submit", e => {
   } else if (form.dataset.form === "add-category") {
     const name = new FormData(form).get("name").toString().trim();
     if (!name) return;
-    if (state.categories.some(c => c.toLowerCase() === name.toLowerCase())) { alert("Category exists."); return; }
-    state.categories.push(name);
+    if (state.categories.some(c => c.name.toLowerCase() === name.toLowerCase())) { alert("Category exists."); return; }
+    state.categories.push({
+      name,
+      color: safeColor(ui.newCatColor, LABEL_COLORS[state.categories.length % LABEL_COLORS.length]),
+    });
     ui.filter.category = name;
     save();
     render();
@@ -784,11 +843,15 @@ document.body.addEventListener("submit", e => {
     render();
   } else if (form.dataset.form === "rename-category") {
     const old = modalRoot.__renameOld || "";
-    const next = String(new FormData(form).get("name")).trim();
+    const fd = new FormData(form);
+    const next = String(fd.get("name")).trim();
+    const color = safeColor(String(fd.get("color")), "");
     if (!next) return;
-    if (next === old) { closeModal(); return; }
-    if (state.categories.some(c => c.toLowerCase() === next.toLowerCase())) { alert("Category exists."); return; }
-    state.categories = state.categories.map(c => c === old ? next : c);
+    const cat = state.categories.find(c => c.name === old);
+    if (!cat) { closeModal(); return; }
+    if (next !== old && state.categories.some(c => c.name.toLowerCase() === next.toLowerCase())) { alert("Category exists."); return; }
+    cat.name = next;
+    cat.color = color;
     state.issues.forEach(i => { if (i.category === old) i.category = next; });
     if (ui.filter.category === old) ui.filter.category = next;
     save();
