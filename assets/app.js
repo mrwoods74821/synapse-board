@@ -2,6 +2,7 @@
 "use strict";
 
 const STORE_KEY = "synapse.…s.v1";
+const GENERAL_ID = "general";
 const SEVERITIES = ["low", "medium", "high", "blocker"];
 const SEV_RANK = { low: 0, medium: 1, high: 2, blocker: 3 };
 
@@ -23,10 +24,22 @@ function load() {
   try {
     const data = JSON.parse(localStorage.getItem(STORE_KEY));
     if (data && Array.isArray(data.playtests)) {
-      return data.playtests.map(normalizePlaytest);
+      return ensureGeneral(data.playtests.map(normalizePlaytest));
     }
   } catch (e) { /* corrupted store starts fresh */ }
-  return [];
+  return ensureGeneral([]);
+}
+
+/* The general bucket is always present so staff can log issues
+   outside playtest sessions. */
+function ensureGeneral(list) {
+  if (!list.some(p => p.kind === "general")) {
+    list.unshift(normalizePlaytest({
+      id: GENERAL_ID, kind: "general", name: "General issues",
+      status: "active", created: 0,
+    }));
+  }
+  return list;
 }
 
 function save() {
@@ -40,6 +53,7 @@ function save() {
 function normalizePlaytest(pt) {
   return {
     id: pt.id || uid(),
+    kind: pt.kind === "general" ? "general" : "playtest",
     name: String(pt.name || "Untitled playtest"),
     date: /^\d{4}-\d{2}-\d{2}$/.test(pt.date) ? pt.date : todayISO(),
     status: ["planned", "active", "archived"].includes(pt.status) ? pt.status : "planned",
@@ -61,7 +75,9 @@ function normalizePlaytest(pt) {
 
 const byId = id => state.playtests.find(p => p.id === id);
 const selected = () => (state.selected ? byId(state.selected) : null);
-const todayISO = () => new Date().toISOString().slice(0, 10);
+/* Function declaration (hoisted): called during state boot, before
+   later const lines run. */
+function todayISO() { return new Date().toISOString().slice(0, 10); }
 
 /* ---------- Formatting ---------- */
 
@@ -90,31 +106,43 @@ function dayHint(pt) {
 /* ---------- Sidebar ---------- */
 
 function renderSidebar() {
+  const card = (pt, meta) => `
+        <button class="pl-card${pt.id === state.selected ? " selected" : ""}"
+                type="button" data-action="select" data-id="${pt.id}">
+          <span class="pl-name">${esc(pt.name)}</span>
+          <span class="pl-meta">${meta}</span>
+        </button>`;
+
+  let html = "";
+
+  const general = state.playtests.filter(p => p.kind === "general");
+  if (general.length) {
+    html += '<div class="pl-group">General</div>';
+    for (const pt of general) {
+      const openIssues = pt.issues.filter(i => i.status === "open").length;
+      html += card(pt, `
+        <span class="pl-hint">${pt.issues.length} issue${pt.issues.length === 1 ? "" : "s"}${openIssues ? ` (${openIssues} open)` : ""}</span>`);
+    }
+  }
+
   const groups = [
     ["Active", "active"],
     ["Planned", "planned"],
     ["Archived", "archived"],
   ];
-  let html = "";
   for (const [label, status] of groups) {
     const pts = state.playtests
-      .filter(p => p.status === status)
+      .filter(p => p.status === status && p.kind !== "general")
       .sort((a, b) => a.date.localeCompare(b.date) || a.created - b.created);
     if (!pts.length) continue;
     html += `<div class="pl-group">${label}</div>`;
     for (const pt of pts) {
       const done = pt.checklist.filter(i => i.done).length;
       const openIssues = pt.issues.filter(i => i.status === "open").length;
-      html += `
-        <button class="pl-card${pt.id === state.selected ? " selected" : ""}"
-                type="button" data-action="select" data-id="${pt.id}">
-          <span class="pl-name">${esc(pt.name)}</span>
-          <span class="pl-meta">
+      html += card(pt, `
             ${fmtDate(pt.date, { month: "short", day: "numeric" })}
             ${dayHint(pt)}
-            <span class="pl-hint">${done}/${pt.checklist.length} · ${pt.issues.length} issue${pt.issues.length === 1 ? "" : "s"}${openIssues && status !== "archived" ? ` (${openIssues} open)` : ""}</span>
-          </span>
-        </button>`;
+            <span class="pl-hint">${done}/${pt.checklist.length} · ${pt.issues.length} issue${pt.issues.length === 1 ? "" : "s"}${openIssues && status !== "archived" ? ` (${openIssues} open)` : ""}</span>`);
     }
   }
   document.getElementById("playtest-list").innerHTML =
@@ -135,35 +163,47 @@ function renderDetail() {
     return;
   }
 
+  const isGeneral = pt.kind === "general";
+  if (isGeneral) ui.tab = "issues";
+
   const done = pt.checklist.filter(i => i.done).length;
   const openIssues = pt.issues.filter(i => i.status === "open").length;
   const pct = pt.checklist.length ? Math.round(100 * done / pt.checklist.length) : 0;
+
+  const seg = isGeneral ? "" : `
+        <div class="seg" role="group" aria-label="Playtest status">
+          ${["planned", "active", "archived"].map(s => `
+            <button type="button" data-action="status" data-status="${s}"
+                    class="${pt.status === s ? "on" : ""}">${s[0].toUpperCase() + s.slice(1)}</button>`).join("")}
+        </div>`;
+  const delBtn = isGeneral ? "" :
+    '<button type="button" class="btn btn-danger" data-action="delete-playtest">Delete</button>';
+  const subMeta = isGeneral
+    ? `<span>Shared issue log for findings outside playtest sessions.</span>`
+    : `<span>Playtest date: <strong style="color:var(--text)">${fmtDate(pt.date)}</strong></span>
+        <span>Checklist: ${done}/${pt.checklist.length} passed (${pct}%)</span>`;
+  const checklistTab = isGeneral ? "" : `
+      <button type="button" data-action="tab" data-tab="checklist" class="${ui.tab === "checklist" ? "on" : ""}">Checklist<span class="tab-count">${done}/${pt.checklist.length}</span></button>`;
 
   el.innerHTML = `
     <div class="dt-head">
       <div class="dt-title-row">
         <h2>${esc(pt.name)}</h2>
-        <div class="seg" role="group" aria-label="Playtest status">
-          ${["planned", "active", "archived"].map(s => `
-            <button type="button" data-action="status" data-status="${s}"
-                    class="${pt.status === s ? "on" : ""}">${s[0].toUpperCase() + s.slice(1)}</button>`).join("")}
-        </div>
+        ${seg}
         <div class="dt-actions">
           <button type="button" class="btn btn-ghost" data-action="edit-playtest">Rename</button>
-          <button type="button" class="btn btn-danger" data-action="delete-playtest">Delete</button>
+          ${delBtn}
         </div>
       </div>
       <div class="dt-sub">
-        <span>Playtest date: <strong style="color:var(--text)">${fmtDate(pt.date)}</strong></span>
-        <span>Checklist: ${done}/${pt.checklist.length} passed (${pct}%)</span>
+        ${subMeta}
         <span>Issues: ${openIssues} open, ${pt.issues.length - openIssues} resolved</span>
       </div>
     </div>
-    <div class="dt-tabs">
-      <button type="button" data-action="tab" data-tab="checklist" class="${ui.tab === "checklist" ? "on" : ""}">Checklist<span class="tab-count">${done}/${pt.checklist.length}</span></button>
-      <button type="button" data-action="tab" data-tab="issues" class="${ui.tab === "issues" ? "on" : ""}">Issues<span class="tab-count">${openIssues ? openIssues + " open" : pt.issues.length}</span></button>
+    <div class="dt-tabs">${checklistTab}
+      <button type="button" data-action="tab" data-tab="issues" class="on">Issues<span class="tab-count">${openIssues ? openIssues + " open" : pt.issues.length}</span></button>
     </div>
-    <div class="tab-body">${ui.tab === "checklist" ? checklistHTML(pt, pct) : issuesHTML(pt)}</div>`;
+    <div class="tab-body">${!isGeneral && ui.tab === "checklist" ? checklistHTML(pt, pct) : issuesHTML(pt)}</div>`;
 
   if (ui.refocus) {
     const target = el.querySelector(ui.refocus);
@@ -265,14 +305,8 @@ function openDialog(html) {
 
 function playtestModal(pt) {
   const editing = !!pt;
-  openDialog(`
-    <h3>${editing ? "Edit playtest" : "New playtest"}</h3>
-    <form data-form="playtest">
-      <div class="field">
-        <label for="pt-name">Name</label>
-        <input id="pt-name" name="name" maxlength="120" required
-               placeholder="e.g. Build 0.4.2 outdoor pass" value="${editing ? esc(pt.name) : ""}">
-      </div>
+  const isGeneral = editing && pt.kind === "general";
+  const dateRow = isGeneral ? "" : `
       <div class="field-row">
         <div class="field">
           <label for="pt-date">Date</label>
@@ -285,7 +319,16 @@ function playtestModal(pt) {
               <option value="${s}" ${editing ? (pt.status === s ? "selected" : "") : (s === "active" ? "selected" : "")}>${s[0].toUpperCase() + s.slice(1)}</option>`).join("")}
           </select>
         </div>
+      </div>`;
+  openDialog(`
+    <h3>${editing ? (isGeneral ? "Rename general log" : "Edit playtest") : "New playtest"}</h3>
+    <form data-form="playtest">
+      <div class="field">
+        <label for="pt-name">Name</label>
+        <input id="pt-name" name="name" maxlength="120" required
+               placeholder="e.g. Build 0.4.2 outdoor pass" value="${editing ? esc(pt.name) : ""}">
       </div>
+      ${dateRow}
       <div class="dialog-actions">
         <button type="button" class="btn" data-action="close-modal">Cancel</button>
         <button type="submit" class="btn btn-accent">${editing ? "Save" : "Create"}</button>
@@ -433,8 +476,8 @@ document.getElementById("import-file").addEventListener("change", async e => {
     const data = JSON.parse(await file.text());
     if (!data || !Array.isArray(data.playtests)) throw new Error("bad shape");
     if (!confirm(`Import ${data.playtests.length} playtest(s)? This replaces current data.`)) return;
-    state.playtests = data.playtests.map(normalizePlaytest);
-    state.selected = state.playtests.length ? state.playtests[0].id : null;
+    state.playtests = ensureGeneral(data.playtests.map(normalizePlaytest));
+    state.selected = state.playtests[0].id;
     save();
     render();
   } catch {
@@ -529,10 +572,14 @@ document.body.addEventListener("submit", e => {
   } else if (form.dataset.form === "playtest") {
     const fd = new FormData(form);
     const name = String(fd.get("name")).trim();
-    const date = String(fd.get("date"));
-    const status = String(fd.get("status"));
-    if (!name || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return;
     const editing = byId(modalRoot.__editId || "");
+    const date = fd.get("date") !== null
+      ? String(fd.get("date"))
+      : (editing ? editing.date : todayISO());
+    const status = fd.get("status") !== null
+      ? String(fd.get("status"))
+      : (editing ? editing.status : "active");
+    if (!name || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return;
     if (editing) {
       editing.name = name;
       editing.date = date;
