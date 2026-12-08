@@ -114,7 +114,7 @@ const state = loadState();
 const ui = {
   view: "playtests",          // "playtests" | "issues"
   filter: { category: "all", source: "all" },
-  openIssue: null,
+  openIssues: new Set(),    // expanded report cards; empty means all collapsed
   editingItem: null,
   refocus: null,
   cancelEdit: false,
@@ -406,7 +406,7 @@ function issuesDetailHTML(kind) {
 }
 
 function issueCardHTML(issue) {
-  const open = ui.openIssue === issue.id;
+  const open = ui.openIssues.has(issue.id);
   const thumbs = issue.images.map(img =>
     `<img class="thumb" src="${img.dataUrl}" alt="${esc(img.name || "issue image")}"
           data-action="lightbox" data-src="${img.dataUrl}">`).join("");
@@ -645,7 +645,6 @@ function issueModal(defaultSource, editIssue) {
     } else {
       state.issues.push(Object.assign({ id: uid(), status: "open", created: Date.now() }, fields));
     }
-    ui.openIssue = editing ? editIssue.id : null;
     save();
     closeModal();
     render();
@@ -687,7 +686,10 @@ document.body.addEventListener("click", e => {
   const action = el.dataset.action;
 
   if (action === "view") {
-    ui.view = el.dataset.view;
+    if (ui.view !== el.dataset.view) {
+      ui.view = el.dataset.view;
+      ui.openIssues.clear();
+    }
     render();
   } else if (action === "new-playtest") {
     playtestModal(null);
@@ -710,6 +712,7 @@ document.body.addEventListener("click", e => {
     render();
   } else if (action === "view-issues") {
     ui.view = "issues";
+    ui.openIssues.clear();
     ui.filter = { category: "all", source: el.dataset.id };
     render();
   } else if (action === "filter") {
@@ -750,7 +753,8 @@ document.body.addEventListener("click", e => {
     const iss = state.issues.find(i => i.id === el.dataset.id);
     if (iss) issueModal(null, iss);
   } else if (action === "expand-issue") {
-    ui.openIssue = ui.openIssue === el.dataset.id ? null : el.dataset.id;
+    if (ui.openIssues.has(el.dataset.id)) ui.openIssues.delete(el.dataset.id);
+    else ui.openIssues.add(el.dataset.id);
     render();
   } else if (action === "delete-issue") {
     state.issues = state.issues.filter(i => i.id !== el.dataset.id);
