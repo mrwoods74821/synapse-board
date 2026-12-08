@@ -260,6 +260,22 @@ main::after {
   display: inline-flex;
 }
 
+.filt[draggable="true"] {
+  cursor: grab;
+}
+
+.filt[draggable="true"]:active {
+  cursor: grabbing;
+}
+
+.filt.drag-before {
+  box-shadow: inset 0 2px 0 var(--text-bright);
+}
+
+.filt.drag-after {
+  box-shadow: inset 0 -2px 0 var(--text-bright);
+}
+
 .add-cat {
   display: flex;
   gap: 6px;

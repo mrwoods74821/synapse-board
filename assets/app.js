@@ -235,9 +235,10 @@ function issuesSidebarHTML(kind) {
   const noun = isSug ? "suggestions" : "issues";
   const f = ui.filter;
   const match = extra => state.issues.filter(i => i.type === kind && extra(i));
-  const row = (group, value, label, count, extra = "", dot = "") => `
+  const row = (group, value, label, count, extra = "", dot = "", drag = "") => `
     <button type="button" class="filt${f[group] === value ? " on" : ""}"
-            data-action="filter" data-group="${group}" data-value="${esc(value)}">
+            data-action="filter" data-group="${group}" data-value="${esc(value)}"
+            ${drag ? `draggable="true" data-drag-cat="${esc(drag)}"` : ""}>
       ${dot ? `<span class="cat-dot" style="background:${dot}"></span>` : ""}<span>${esc(label)}</span>
       <span class="filt-right"><span class="filt-count">${count}</span>${extra}</span>
     </button>`;
@@ -251,7 +252,7 @@ function issuesSidebarHTML(kind) {
           <span class="icon-btn" data-action="rename-category" data-name="${esc(c.name)}" title="Rename label or change its color">✎</span>
           <span class="icon-btn" data-action="delete-category" data-name="${esc(c.name)}" title="${inUse ? `${noun} move to Uncategorized` : "Delete label"}">${inUse ? "!" : "✕"}</span>
         </span>`;
-      return row("category", c.name, c.name, match(i => i.category === c.name).length, tools, c.color);
+      return row("category", c.name, c.name, match(i => i.category === c.name).length, tools, c.color, c.name);
     }),
     row("category", "", "Uncategorized", match(i => !i.category).length, "", "#6a6a6a"),
   ].join("");
@@ -778,6 +779,56 @@ document.body.addEventListener("click", e => {
   } else if (action === "import") {
     document.getElementById("import-file").click();
   }
+});
+
+/* Label drag-reorder: category rows accept HTML5 drags. The visible order
+   is state.categories order, so a completed drop just reorders that array. */
+let dragCat = null;
+
+function clearDragMarks() {
+  document.querySelectorAll(".filt.drag-before, .filt.drag-after")
+    .forEach(el => el.classList.remove("drag-before", "drag-after"));
+}
+
+document.body.addEventListener("dragstart", e => {
+  const el = e.target.closest("[data-drag-cat]");
+  if (!el) return;
+  dragCat = el.dataset.dragCat;
+  e.dataTransfer.effectAllowed = "move";
+  e.dataTransfer.setData("text/plain", dragCat);
+});
+
+document.body.addEventListener("dragover", e => {
+  const el = e.target.closest("[data-drag-cat]");
+  if (!el || !dragCat) return;
+  e.preventDefault();
+  e.dataTransfer.dropEffect = "move";
+  const box = el.getBoundingClientRect();
+  clearDragMarks();
+  el.classList.add((e.clientY - box.top) < box.height / 2 ? "drag-before" : "drag-after");
+});
+
+document.body.addEventListener("drop", e => {
+  const el = e.target.closest("[data-drag-cat]");
+  if (!el || !dragCat) return;
+  e.preventDefault();
+  const targetName = el.dataset.dragCat;
+  const from = state.categories.findIndex(c => c.name === dragCat);
+  if (from < 0 || targetName === dragCat) { dragCat = null; clearDragMarks(); return; }
+  const box = el.getBoundingClientRect();
+  const before = (e.clientY - box.top) < box.height / 2;
+  const [moved] = state.categories.splice(from, 1);
+  let to = state.categories.findIndex(c => c.name === targetName);
+  if (to < 0) to = state.categories.length; else if (!before) to += 1;
+  state.categories.splice(to, 0, moved);
+  dragCat = null;
+  save();
+  render();
+});
+
+document.body.addEventListener("dragend", () => {
+  dragCat = null;
+  clearDragMarks();
 });
 
 function doExport() {
