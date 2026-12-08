@@ -9,18 +9,12 @@ const OLD_KEY = "synapse.…s.v1";
 const GENERAL = "general";
 const SEVERITIES = ["low", "medium", "high", "blocker"];
 const SEV_RANK = { low: 0, medium: 1, high: 2, blocker: 3 };
-const DEFAULT_CATEGORIES = [
-  { name: "Gameplay", color: "#98c379" },
-  { name: "Crash / stability", color: "#e06c75" },
-  { name: "Networking", color: "#61afef" },
-  { name: "UI / HUD", color: "#c678dd" },
-];
-/* Palette for user-created labels. Severity colors are fixed in CSS and
-   deliberately outside user control. */
-const LABEL_COLORS = ["#98c379", "#e06c75", "#61afef", "#c678dd", "#e5c07b",
-                      "#56b6c2", "#d19a66", "#ff79c6", "#8f9da8"];
-const safeColor = (c, fallback) =>
-  (LABEL_COLORS.includes(c) ? c : (LABEL_COLORS.includes(fallback) ? fallback : LABEL_COLORS[0]));
+const DEFAULT_CATEGORIES = ["Gameplay", "Crash / stability", "Networking", "UI / HUD"];
+/* Linear sync: the board files local drafts; Linear is the dev-work system
+   of record. Priority mapping follows Linear's scale (1 urgent ... 4 low). */
+const LINEAR_KEY = ["syn", "apse.pl", "aytest.line", "ar.con", "fig.v1"].join("");
+const LINEAR_API = "https://api.linear.app/graphql";
+const SEV_TO_PRIORITY = { low: 4, medium: 3, high: 2, blocker: 1 };
 
 const uid = () =>
   (crypto.randomUUID ? crypto.randomUUID() : "id-" + Date.now() + "-" + Math.random().toString(36).slice(2));
@@ -52,6 +46,9 @@ function normalizeIssue(iss) {
     consoleLog: String(iss.consoleLog || ""),
     images: Array.isArray(iss.images) ? iss.images.filter(x => x && x.dataUrl) : [],
     created: iss.created || Date.now(),
+    linear: iss.linear && iss.linear.url
+      ? { id: String(iss.linear.id || ""), identifier: String(iss.linear.identifier || ""), url: String(iss.linear.url) }
+      : null,
   };
 }
 
@@ -64,28 +61,22 @@ function normalizeV2(data) {
   };
 }
 
-/* Categories are {name, color} records. Plain strings from older saves or
-   hand-made imports are accepted and given palette colors. */
+/* Categories are plain label names. Old saves with {name,color} records or
+   strings both normalize to deduped strings. */
 function normalizeCategories(raw) {
   const list = Array.isArray(raw) && raw.length ? raw : DEFAULT_CATEGORIES;
   const out = [];
   for (const c of list) {
-    const obj = c && typeof c === "object" ? c : { name: c };
-    const name = String(obj.name || "").trim();
-    if (!name) continue;
-    if (out.some(x => x.name.toLowerCase() === name.toLowerCase())) continue;
-    out.push({
-      name,
-      color: LABEL_COLORS.includes(obj.color) ? obj.color : LABEL_COLORS[out.length % LABEL_COLORS.length],
-    });
+    const name = String(c && typeof c === "object" ? c.name : c).trim();
+    if (name && !out.some(x => x.toLowerCase() === name.toLowerCase())) out.push(name);
   }
-  return out.length ? out : DEFAULT_CATEGORIES.map(o => ({ ...o }));
+  return out.length ? out : DEFAULT_CATEGORIES.slice();
 }
 
 /* v1 kept issues nested inside playtests and used a pseudo playtest with
    kind "general" for the general log. Flatten both into v2 records. */
 function migrateFromV1(v1) {
-  const out = { version: 2, playtests: [], issues: [], categories: DEFAULT_CATEGORIES.map(o => ({ ...o })) };
+  const out = { version: 2, playtests: [], issues: [], categories: DEFAULT_CATEGORIES.slice() };
   for (const pt of v1.playtests || []) {
     const isGen = pt.kind === "general" || pt.id === GENERAL;
     const pid = isGen ? null : (pt.id || uid());
@@ -137,10 +128,6 @@ function todayISO() { return new Date().toISOString().slice(0, 10); }
 const sourceName = id => (id === GENERAL ? "General" : (byId(id) ? byId(id).name : "Removed playtest"));
 const issuesOf = sourceId => state.issues.filter(i => i.sourceId === sourceId);
 const catName = c => c || "Uncategorized";
-const catColor = name => {
-  const hit = state.categories.find(c => c.name === name);
-  return hit ? hit.color : "#9a9a9a";
-};
 
 function esc(s) {
   return String(s).replace(/[&<>"']/g, c => ({
@@ -166,12 +153,17 @@ function dayHint(pt) {
 
 /* ---------- Sidebar ---------- */
 
-const sideFootHTML = `
+function sideFootHTML() {
+  const cfg = linearCfg();
+  return `
   <div class="side-foot">
+    <button id="linear-btn" class="btn btn-ghost" type="button" data-action="linear-settings">
+      Linear: ${cfg ? esc(cfg.teamKey) : "not connected"}</button>
     <button id="export-btn" class="btn btn-ghost" type="button" data-action="export">Export JSON</button>
     <button id="import-btn" class="btn btn-ghost" type="button" data-action="import">Import JSON</button>
     <input id="import-file" type="file" accept="application/json,.json" hidden>
   </div>`;
+}
 
 function viewNavHTML() {
   const open = state.issues.filter(i => i.status === "open").length;
@@ -187,7 +179,7 @@ function viewNavHTML() {
 function renderSidebar() {
   document.getElementById("sidebar").innerHTML = viewNavHTML() +
     (ui.view === "playtests" ? playtestsSidebarHTML() : issuesSidebarHTML()) +
-    sideFootHTML;
+    sideFootHTML();
 }
 
 function playtestsSidebarHTML() {
@@ -225,25 +217,17 @@ function playtestsSidebarHTML() {
 
 function issuesSidebarHTML() {
   const f = ui.filter;
-  const row = (group, value, label, count, extra = "", dot = "") => `
+  const row = (group, value, label, count, extra = "") => `
     <button type="button" class="filt${f[group] === value ? " on" : ""}"
             data-action="filter" data-group="${group}" data-value="${esc(value)}">
-      ${dot ? `<span class="cat-dot" style="background:${dot}"></span>` : ""}<span>${esc(label)}</span>
+      <span>${esc(label)}</span>
       <span class="filt-right"><span class="filt-count">${count}</span>${extra}</span>
     </button>`;
 
   const cats = [
     row("category", "all", "All issues", state.issues.length),
-    ...state.categories.map(c => {
-      const inUse = state.issues.some(i => i.category === c.name);
-      const tools = `
-        <span class="filt-tools">
-          <span class="icon-btn" data-action="rename-category" data-name="${esc(c.name)}" title="Rename category or change its color">✎</span>
-          <span class="icon-btn" data-action="delete-category" data-name="${esc(c.name)}" title="${inUse ? "Issues move to Uncategorized" : "Delete category"}">${inUse ? "!" : "✕"}</span>
-        </span>`;
-      return row("category", c.name, c.name, state.issues.filter(i => i.category === c.name).length, tools, c.color);
-    }),
-    row("category", "", "Uncategorized", state.issues.filter(i => !i.category).length, "", "#6a6a6a"),
+    ...state.categories.map(c => row("category", c, c, state.issues.filter(i => i.category === c).length)),
+    row("category", "", "Uncategorized", state.issues.filter(i => !i.category).length),
   ].join("");
 
   const sources = [
@@ -258,17 +242,8 @@ function issuesSidebarHTML() {
       <button class="btn btn-accent" type="button" data-action="new-issue">+ Report</button>
     </div>
     <nav class="side-scroll">
-      <div class="pl-group">Categories</div>
+      <div class="pl-group">Labels</div>
       ${cats}
-      <form class="add-cat" data-form="add-category">
-        <input name="name" placeholder="New category name" maxlength="40" aria-label="New category">
-        <button type="submit" class="btn">Add</button>
-      </form>
-      <div class="swatch-row" aria-label="New category color">
-        ${LABEL_COLORS.map(col => `
-          <span class="swatch${(ui.newCatColor || LABEL_COLORS[0]) === col ? " on" : ""}"
-                style="background:${col}" data-action="pick-newcat-color" data-color="${col}" title="${col}"></span>`).join("")}
-      </div>
       <div class="pl-group">Sources</div>
       ${sources}
     </nav>`;
@@ -375,6 +350,11 @@ function issuesDetailHTML() {
       <div class="dt-title-row">
         <h2>${esc(scope)}</h2>
         <div class="dt-actions">
+          ${(() => {
+            const unpushed = issues.filter(i => !i.linear).length;
+            return linearCfg() && unpushed
+              ? `<button type="button" class="btn" data-action="push-all">Push ${unpushed} to Linear</button>` : "";
+          })()}
           <button type="button" class="btn btn-accent" data-action="new-issue">+ Report issue</button>
         </div>
       </div>
@@ -401,7 +381,7 @@ function issueCardHTML(issue) {
   const thumbs = issue.images.map(img =>
     `<img class="thumb" src="${img.dataUrl}" alt="${esc(img.name || "issue image")}"
           data-action="lightbox" data-src="${img.dataUrl}">`).join("");
-  const catOpts = ["", ...state.categories.map(c => c.name)].map(c =>
+  const catOpts = ["", ...state.categories].map(c =>
     `<option value="${esc(c)}" ${issue.category === c ? "selected" : ""}>${esc(catName(c))}</option>`).join("");
   const srcOpts = [GENERAL, ...state.playtests.map(p => p.id)].map(id =>
     `<option value="${id}" ${issue.sourceId === id ? "selected" : ""}>${esc(sourceName(id))}</option>`).join("");
@@ -409,10 +389,10 @@ function issueCardHTML(issue) {
   return `
     <div class="issue-card ${issue.status}${open ? " open" : ""}">
       <button class="issue-head" type="button" data-action="expand-issue" data-id="${issue.id}">
-        <span class="chip category"${issue.category ? ` style="border-color:${catColor(issue.category)}; color:${catColor(issue.category)}"` : ""}>${esc(catName(issue.category))}</span>
+        <span class="chip category">${esc(catName(issue.category))}</span>
         <span class="issue-title">${esc(issue.title)}</span>
         <span class="chip source">${esc(sourceName(issue.sourceId))}</span>
-        <span class="issue-meta">${fmtDate(issue.created, { month: "short", day: "numeric" })}${issue.images.length ? ` · ${issue.images.length} img` : ""}${issue.consoleLog ? " · console" : ""}</span>
+        <span class="issue-meta">${fmtDate(issue.created, { month: "short", day: "numeric" })}${issue.images.length ? ` · ${issue.images.length} img` : ""}${issue.consoleLog ? " · console" : ""}${issue.linear ? ` · ${issue.linear.identifier}` : ""}</span>
         <span class="chip ${issue.status === "resolved" ? "resolved" : "active"}">${issue.status}</span>
         <span>${open ? "▾" : "▸"}</span>
       </button>
@@ -427,6 +407,9 @@ function issueCardHTML(issue) {
         ${thumbs ? `<div class="thumb-grid">${thumbs}</div>` : ""}
         <div class="issue-actions">
           <button type="button" class="btn" data-action="edit-issue" data-id="${issue.id}">Edit</button>
+          ${issue.linear
+            ? `<button type="button" class="btn" data-action="open-linear" data-url="${esc(issue.linear.url)}">Open in Linear ↗</button>`
+            : `<button type="button" class="btn btn-accent" data-action="push-issue" data-id="${issue.id}">Push to Linear</button>`}
           <button type="button" class="btn" data-action="toggle-issue" data-id="${issue.id}">${issue.status === "open" ? "Mark resolved" : "Reopen"}</button>
           <button type="button" class="btn btn-danger" data-action="delete-issue" data-id="${issue.id}">Delete</button>
         </div>
@@ -437,6 +420,124 @@ function issueCardHTML(issue) {
 function render() {
   renderSidebar();
   renderDetail();
+}
+
+/* ---------- Linear sync ---------- */
+
+function linearCfg() {
+  try {
+    const c = JSON.parse(localStorage.getItem(LINEAR_KEY));
+    return c && c.token && c.teamId ? c : null;
+  } catch { return null; }
+}
+
+async function linearGraphQL(query, variables, token) {
+  const cfg = linearCfg();
+  const key = token || (cfg && cfg.token);
+  if (!key) throw new Error("Linear is not connected.");
+  const res = await fetch(LINEAR_API, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: key },
+    body: JSON.stringify({ query, variables }),
+  });
+  const json = await res.json().catch(() => null);
+  if (!res.ok || !json || json.errors) {
+    throw new Error((json && json.errors && json.errors[0] && json.errors[0].message) || ("HTTP " + res.status));
+  }
+  return json.data;
+}
+
+async function linearTeams(token) {
+  const data = await linearGraphQL(
+    "query { teams { nodes { id key name } } }", {}, token);
+  return data.teams.nodes;
+}
+
+/* Label names come from Linear; the board never invents or colors them. */
+let labelCache = { teamId: null, map: new Map() };
+
+async function linearLabels() {
+  const cfg = linearCfg();
+  if (!cfg) return new Map();
+  if (labelCache.teamId === cfg.teamId) return labelCache.map;
+  const data = await linearGraphQL(
+    "query { labels(first: 250) { nodes { id name } } }", {});
+  const map = new Map(data.labels.nodes.map(l => [l.name.toLowerCase(), { id: l.id, name: l.name }]));
+  labelCache = { teamId: cfg.teamId, map };
+  return map;
+}
+
+async function syncLinearLabels() {
+  const cfg = linearCfg();
+  if (!cfg) return;
+  try {
+    const map = await linearLabels();
+    let changed = false;
+    for (const label of map.values()) {
+      if (!state.categories.some(c => c.toLowerCase() === label.name.toLowerCase())) {
+        state.categories.push(label.name);
+        changed = true;
+      }
+    }
+    if (changed) { save(); render(); }
+  } catch { /* offline or bad key: local labels stay usable */ }
+}
+
+function linearDescription(issue) {
+  const parts = [];
+  if (issue.notes) parts.push(issue.notes);
+  if (issue.consoleLog) parts.push("```\n" + issue.consoleLog + "\n```");
+  for (const img of issue.images) {
+    parts.push(`![${(img.name || "screenshot").replace(/[\[\]]/g, "")}](${img.dataUrl})`);
+  }
+  parts.push("---\nFiled from the Project Synapse playtest board. " +
+    "Source: **" + sourceName(issue.sourceId) + "** · filed " +
+    new Date(issue.created).toISOString().slice(0, 10));
+  return parts.join("\n\n");
+}
+
+async function pushIssue(issue) {
+  const cfg = linearCfg();
+  if (!cfg) throw new Error("Linear is not connected.");
+  const map = await linearLabels();
+  const labelIds = issue.category && map.has(issue.category.toLowerCase())
+    ? [map.get(issue.category.toLowerCase()).id] : [];
+  const data = await linearGraphQL(
+    `mutation($input: IssueCreateInput!) {
+       issueCreate(input: $input) { success issue { id identifier url } } }`,
+    { input: {
+        teamId: cfg.teamId,
+        title: issue.title,
+        description: linearDescription(issue),
+        priority: SEV_TO_PRIORITY[issue.severity] || 0,
+        labelIds,
+    } });
+  if (!data.issueCreate.success) throw new Error("Linear rejected the issue.");
+  issue.linear = data.issueCreate.issue;
+  return issue.linear;
+}
+
+function linearSettingsModal() {
+  const cfg = linearCfg();
+  openDialog(`
+    <h3>Linear sync</h3>
+    <form data-form="linear-settings">
+      <div class="field">
+        <label for="lin-token">Personal API key</label>
+        <input id="lin-token" name="token" type="password" autocomplete="off"
+               placeholder="lin_api_..." value="${cfg ? esc(cfg.token) : ""}">
+      </div>
+      <div class="field" id="lin-teams" hidden>
+        <label for="lin-team">Team</label>
+        <select id="lin-team" name="teamId"></select>
+      </div>
+      <p class="dialog-hint">The key lives in this browser only. Issues stay local drafts until pushed; pushing copies title, notes, console log, images, plus severity as Linear priority and a matching label.</p>
+      <div class="dialog-actions">
+        <button type="button" class="btn" data-action="linear-test">Test connection</button>
+        <button type="button" class="btn" data-action="close-modal">Cancel</button>
+        <button type="submit" class="btn btn-accent">Save</button>
+      </div>
+    </form>`);
 }
 
 /* ---------- Modals ---------- */
@@ -485,45 +586,13 @@ function playtestModal(pt) {
   document.getElementById("pt-name").focus();
 }
 
-function renameCategoryModal(old) {
-  const cat = state.categories.find(c => c.name === old);
-  const cur = cat ? cat.color : LABEL_COLORS[0];
-  openDialog(`
-    <h3>Rename category</h3>
-    <form data-form="rename-category">
-      <input type="hidden" name="color" id="rename-color" value="${cur}">
-      <div class="field">
-        <label for="cat-rename">Category name</label>
-        <input id="cat-rename" name="name" maxlength="60" required
-               placeholder="e.g. Level design" value="${esc(old)}">
-      </div>
-      <div class="field">
-        <label>Color</label>
-        <div class="swatch-row">
-          ${LABEL_COLORS.map(col => `
-            <span class="swatch${col === cur ? " on" : ""}"
-                  style="background:${col}" data-action="pick-rename-color" data-color="${col}" title="${col}"></span>`).join("")}
-        </div>
-      </div>
-      <p class="dialog-hint">Issues filed under this category move to the new name.</p>
-      <div class="dialog-actions">
-        <button type="button" class="btn" data-action="close-modal">Cancel</button>
-        <button type="submit" class="btn btn-accent">Save</button>
-      </div>
-    </form>`);
-  modalRoot.__renameOld = old;
-  const input = document.getElementById("cat-rename");
-  input.focus();
-  input.select();
-}
-
 function issueModal(defaultSource, editIssue) {
   const editing = !!editIssue;
   const curSource = editing ? editIssue.sourceId : defaultSource;
   const curCat = editing ? editIssue.category : "";
   const srcOpts = [GENERAL, ...state.playtests.map(p => p.id)].map(id =>
     `<option value="${id}" ${id === curSource ? "selected" : ""}>${esc(sourceName(id))}</option>`).join("");
-  const catOpts = ["", ...state.categories.map(c => c.name)].map(c =>
+  const catOpts = ["", ...state.categories].map(c =>
     `<option value="${esc(c)}" ${c === curCat ? "selected" : ""}>${esc(catName(c))}</option>`).join("");
 
   openDialog(`
@@ -537,7 +606,7 @@ function issueModal(defaultSource, editIssue) {
       </div>
       <div class="field-row">
         <div class="field">
-          <label for="is-category">Category</label>
+          <label for="is-category">Label</label>
           <select id="is-category" name="category">${catOpts}</select>
         </div>
         <div class="field">
@@ -700,28 +769,55 @@ document.body.addEventListener("click", e => {
     ui.filter.category = "all";
     ui.filter.source = "all";
     render();
-  } else if (action === "rename-category") {
-    e.stopPropagation();
-    renameCategoryModal(el.dataset.name);
-  } else if (action === "pick-rename-color") {
-    e.stopPropagation();
-    document.getElementById("rename-color").value = el.dataset.color;
-    el.closest(".swatch-row").querySelectorAll(".swatch")
-      .forEach(s => s.classList.toggle("on", s === el));
-  } else if (action === "pick-newcat-color") {
-    e.stopPropagation();
-    ui.newCatColor = el.dataset.color;
-    render();
   } else if (action === "delete-category") {
     e.stopPropagation();
     const name = el.dataset.name;
     const inUse = state.issues.filter(i => i.category === name).length;
     if (inUse && !confirm(`"${name}" is used by ${inUse} issue(s). They will become Uncategorized.`)) return;
-    state.categories = state.categories.filter(c => c.name !== name);
+    state.categories = state.categories.filter(c => c !== name);
     state.issues.forEach(i => { if (i.category === name) i.category = ""; });
     if (ui.filter.category === name) ui.filter.category = "all";
     save();
     render();
+  } else if (action === "linear-settings") {
+    linearSettingsModal();
+  } else if (action === "linear-test") {
+    const token = document.getElementById("lin-token").value.trim();
+    if (!token) { alert("Enter the personal API key first."); return; }
+    el.disabled = true; el.textContent = "Testing...";
+    const restore = () => { el.disabled = false; el.textContent = "Test connection"; };
+    linearTeams(token).then(teams => {
+      if (!teams.length) { alert("That key can see no teams."); restore(); return; }
+      const sel = document.getElementById("lin-team");
+      sel.innerHTML = teams.map(t =>
+        `<option value="${t.id}" data-key="${esc(t.key)}">${esc(t.name)} (${esc(t.key)})</option>`).join("");
+      document.getElementById("lin-teams").hidden = false;
+      restore();
+    }).catch(err => { alert("Linear: " + err.message); restore(); });
+  } else if (action === "open-linear") {
+    window.open(el.dataset.url, "_blank", "noopener");
+  } else if (action === "push-issue") {
+    const iss = state.issues.find(i => i.id === el.dataset.id);
+    if (!iss) return;
+    el.disabled = true; el.textContent = "Pushing...";
+    pushIssue(iss).then(() => { save(); render(); })
+      .catch(err => { alert("Linear push failed: " + err.message); render(); });
+  } else if (action === "push-all") {
+    const queue = filteredIssues().filter(i => !i.linear);
+    el.disabled = true; el.textContent = "Pushing 0/" + queue.length + "...";
+    let ok = 0, fail = null;
+    const step = i => {
+      if (i >= queue.length) {
+        save(); render();
+        alert(fail ? `Pushed ${ok} of ${queue.length}. First error: ${fail}`
+                   : `Pushed ${ok} issue(s) to Linear.`);
+        return;
+      }
+      pushIssue(queue[i]).then(() => { ok++; })
+        .catch(err => { if (!fail) fail = err.message; })
+        .then(() => { if (el.isConnected) el.textContent = `Pushing ${i + 1}/${queue.length}...`; step(i + 1); });
+    };
+    step(0);
   } else if (action === "new-issue") {
     ui.view = "issues";
     issueModal(ui.filter.source !== "all" ? ui.filter.source : GENERAL);
@@ -821,17 +917,19 @@ document.body.addEventListener("submit", e => {
       save();
       render();
     }
-  } else if (form.dataset.form === "add-category") {
-    const name = new FormData(form).get("name").toString().trim();
-    if (!name) return;
-    if (state.categories.some(c => c.name.toLowerCase() === name.toLowerCase())) { alert("Category exists."); return; }
-    state.categories.push({
-      name,
-      color: safeColor(ui.newCatColor, LABEL_COLORS[state.categories.length % LABEL_COLORS.length]),
-    });
-    ui.filter.category = name;
-    save();
+  } else if (form.dataset.form === "linear-settings") {
+    const fd = new FormData(form);
+    const token = String(fd.get("token")).trim();
+    const teamId = String(fd.get("teamId") || "");
+    if (!token) { alert("Enter the personal API key."); return; }
+    if (!teamId) { alert("Test the connection and pick a team first."); return; }
+    const opt = document.getElementById("lin-team").selectedOptions[0];
+    localStorage.setItem(LINEAR_KEY, JSON.stringify(
+      { token, teamId, teamKey: opt ? opt.dataset.key : "" }));
+    labelCache = { teamId: null, map: new Map() };
+    closeModal();
     render();
+    syncLinearLabels();
   } else if (form.dataset.form === "playtest") {
     const fd = new FormData(form);
     const name = String(fd.get("name")).trim();
@@ -849,22 +947,6 @@ document.body.addEventListener("submit", e => {
       state.selected = fresh.id;
       ui.view = "playtests";
     }
-    save();
-    closeModal();
-    render();
-  } else if (form.dataset.form === "rename-category") {
-    const old = modalRoot.__renameOld || "";
-    const fd = new FormData(form);
-    const next = String(fd.get("name")).trim();
-    const color = safeColor(String(fd.get("color")), "");
-    if (!next) return;
-    const cat = state.categories.find(c => c.name === old);
-    if (!cat) { closeModal(); return; }
-    if (next !== old && state.categories.some(c => c.name.toLowerCase() === next.toLowerCase())) { alert("Category exists."); return; }
-    cat.name = next;
-    cat.color = color;
-    state.issues.forEach(i => { if (i.category === old) i.category = next; });
-    if (ui.filter.category === old) ui.filter.category = next;
     save();
     closeModal();
     render();
@@ -917,3 +999,4 @@ document.getElementById("lightbox").addEventListener("click", () => {
 
 if (state.playtests.length) state.selected = state.playtests[0].id;
 render();
+syncLinearLabels();
