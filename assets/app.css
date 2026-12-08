@@ -260,6 +260,57 @@ main::after {
   display: inline-flex;
 }
 
+.add-cat {
+  display: flex;
+  gap: 6px;
+  padding: 8px 6px 4px;
+}
+
+.add-cat input {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 6px 8px;
+  font-size: 12.5px;
+}
+
+.add-cat .btn {
+  padding: 6px 10px;
+  font-size: 12px;
+}
+
+.cat-dot {
+  flex: 0 0 auto;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.swatch-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 8px 2px 10px;
+}
+
+.swatch {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 2px solid transparent;
+  cursor: pointer;
+  opacity: 0.75;
+}
+
+.swatch:hover {
+  opacity: 1;
+}
+
+.swatch.on {
+  border-color: var(--text-bright);
+  box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.6);
+  opacity: 1;
+}
+
 .chip.category {
   border-color: #9a9a9a;
   color: #e0e0e0;
