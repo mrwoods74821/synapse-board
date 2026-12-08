@@ -426,6 +426,7 @@ function issueCardHTML(issue) {
         ${issue.consoleLog ? `<pre class="issue-console"><code>${esc(issue.consoleLog)}</code></pre>` : ""}
         ${thumbs ? `<div class="thumb-grid">${thumbs}</div>` : ""}
         <div class="issue-actions">
+          <button type="button" class="btn" data-action="edit-issue" data-id="${issue.id}">Edit</button>
           <button type="button" class="btn" data-action="toggle-issue" data-id="${issue.id}">${issue.status === "open" ? "Mark resolved" : "Reopen"}</button>
           <button type="button" class="btn btn-danger" data-action="delete-issue" data-id="${issue.id}">Delete</button>
         </div>
@@ -516,19 +517,23 @@ function renameCategoryModal(old) {
   input.select();
 }
 
-function issueModal(defaultSource) {
+function issueModal(defaultSource, editIssue) {
+  const editing = !!editIssue;
+  const curSource = editing ? editIssue.sourceId : defaultSource;
+  const curCat = editing ? editIssue.category : "";
   const srcOpts = [GENERAL, ...state.playtests.map(p => p.id)].map(id =>
-    `<option value="${id}" ${id === defaultSource ? "selected" : ""}>${esc(sourceName(id))}</option>`).join("");
+    `<option value="${id}" ${id === curSource ? "selected" : ""}>${esc(sourceName(id))}</option>`).join("");
   const catOpts = ["", ...state.categories.map(c => c.name)].map(c =>
-    `<option value="${esc(c)}">${esc(catName(c))}</option>`).join("");
+    `<option value="${esc(c)}" ${c === curCat ? "selected" : ""}>${esc(catName(c))}</option>`).join("");
 
   openDialog(`
-    <h3>Report issue</h3>
+    <h3>${editing ? "Edit issue" : "Report issue"}</h3>
     <form data-form="issue">
       <div class="field">
         <label for="is-title">What happened</label>
         <input id="is-title" name="title" maxlength="160" required
-               placeholder="e.g. Falling through terrain near tower" value="">
+               placeholder="e.g. Falling through terrain near tower"
+               value="${editing ? esc(editIssue.title) : ""}">
       </div>
       <div class="field-row">
         <div class="field">
@@ -538,7 +543,7 @@ function issueModal(defaultSource) {
         <div class="field">
           <label for="is-sev">Severity</label>
           <select id="is-sev" name="severity">
-            ${SEVERITIES.map(s => `<option value="${s}" ${s === "medium" ? "selected" : ""}>${s[0].toUpperCase() + s.slice(1)}</option>`).join("")}
+            ${SEVERITIES.map(s => `<option value="${s}" ${s === (editing ? editIssue.severity : "medium") ? "selected" : ""}>${s[0].toUpperCase() + s.slice(1)}</option>`).join("")}
           </select>
         </div>
       </div>
@@ -548,12 +553,12 @@ function issueModal(defaultSource) {
       </div>
       <div class="field">
         <label for="is-notes">Notes</label>
-        <textarea id="is-notes" name="notes" placeholder="Steps, location, frequency, suspected cause..."></textarea>
+        <textarea id="is-notes" name="notes" placeholder="Steps, location, frequency, suspected cause...">${editing ? esc(editIssue.notes) : ""}</textarea>
       </div>
       <div class="field">
         <label for="is-console">Console errors (optional)</label>
         <textarea id="is-console" name="consoleLog" class="console-input"
-                  placeholder="Paste console output: errors, stack traces, log spam..."></textarea>
+                  placeholder="Paste console output: errors, stack traces, log spam...">${editing ? esc(editIssue.consoleLog) : ""}</textarea>
       </div>
       <div class="field">
         <label>Images</label>
@@ -563,11 +568,12 @@ function issueModal(defaultSource) {
       </div>
       <div class="dialog-actions">
         <button type="button" class="btn" data-action="close-modal">Cancel</button>
-        <button type="submit" class="btn btn-accent">Add report</button>
+        <button type="submit" class="btn btn-accent">${editing ? "Save changes" : "Add report"}</button>
       </div>
     </form>`);
 
-  const pending = [];
+  const pending = editing ? editIssue.images.slice() : [];
+  if (editing) drawPreviews();
 
   function drawPreviews() {
     document.getElementById("img-previews").innerHTML = pending.map((p, i) => `
@@ -606,19 +612,21 @@ function issueModal(defaultSource) {
     const fd = new FormData(e.target);
     const title = String(fd.get("title")).trim();
     if (!title) return;
-    state.issues.push({
-      id: uid(),
+    const fields = {
       title,
       severity: String(fd.get("severity")),
       category: String(fd.get("category")),
       sourceId: String(fd.get("sourceId")),
-      status: "open",
       notes: String(fd.get("notes")).trim(),
       consoleLog: String(fd.get("consoleLog")).replace(/\s+$/, ""),
       images: pending.slice(),
-      created: Date.now(),
-    });
-    ui.openIssue = null;
+    };
+    if (editing) {
+      Object.assign(editIssue, fields);
+    } else {
+      state.issues.push(Object.assign({ id: uid(), status: "open", created: Date.now() }, fields));
+    }
+    ui.openIssue = editing ? editIssue.id : null;
     save();
     closeModal();
     render();
@@ -717,6 +725,9 @@ document.body.addEventListener("click", e => {
   } else if (action === "new-issue") {
     ui.view = "issues";
     issueModal(ui.filter.source !== "all" ? ui.filter.source : GENERAL);
+  } else if (action === "edit-issue") {
+    const iss = state.issues.find(i => i.id === el.dataset.id);
+    if (iss) issueModal(null, iss);
   } else if (action === "expand-issue") {
     ui.openIssue = ui.openIssue === el.dataset.id ? null : el.dataset.id;
     render();
