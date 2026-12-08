@@ -504,13 +504,6 @@ select option {
   color: #101113;
 }
 
-.chip.active {
-  border-color: var(--text);
-  color: var(--text-bright);
-}
-
-.chip.resolved { color: var(--text-dim); }
-
 /* ---------- Detail panel ---------- */
 
 #detail {
@@ -787,11 +780,6 @@ select option {
   font-weight: 600;
   color: var(--text-bright);
   word-break: break-word;
-}
-
-.issue-card.resolved .issue-title {
-  color: var(--text-dim);
-  text-decoration: line-through;
 }
 
 .issue-meta {

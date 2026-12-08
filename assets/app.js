@@ -113,7 +113,7 @@ function loadState() {
 const state = loadState();
 const ui = {
   view: "playtests",          // "playtests" | "issues"
-  filter: { status: "all", category: "all", source: "all" },
+  filter: { category: "all", source: "all" },
   openIssue: null,
   editingItem: null,
   refocus: null,
@@ -209,7 +209,6 @@ function playtestsSidebarHTML() {
     for (const pt of pts) {
       const done = pt.checklist.filter(i => i.done).length;
       const issues = issuesOf(pt.id);
-      const openIssues = issues.filter(i => i.status === "open").length;
       list += `
         <button class="pl-card${pt.id === state.selected ? " selected" : ""}"
                 type="button" data-action="select" data-id="${pt.id}">
@@ -217,7 +216,7 @@ function playtestsSidebarHTML() {
           <span class="pl-meta">
             ${fmtDate(pt.date, { month: "short", day: "numeric" })}
             ${dayHint(pt)}
-            <span class="pl-hint">${done}/${pt.checklist.length} · ${issues.length} issue${issues.length === 1 ? "" : "s"}${openIssues && status !== "archived" ? ` (${openIssues} open)` : ""}</span>
+            <span class="pl-hint">${done}/${pt.checklist.length} · ${issues.length} issue${issues.length === 1 ? "" : "s"}</span>
           </span>
         </button>`;
     }
@@ -307,7 +306,6 @@ function playtestDetailHTML() {
   const done = pt.checklist.filter(i => i.done).length;
   const pct = pt.checklist.length ? Math.round(100 * done / pt.checklist.length) : 0;
   const issues = issuesOf(pt.id);
-  const openIssues = issues.filter(i => i.status === "open").length;
 
   return `
     <div class="dt-head">
@@ -320,7 +318,7 @@ function playtestDetailHTML() {
         </div>
         <div class="dt-actions">
           <button type="button" class="btn" data-action="view-issues" data-id="${pt.id}">
-            ${openIssues ? `${openIssues} open issue${openIssues === 1 ? "" : "s"}` : "Issues"} →
+            Issues (${issues.length}) →
           </button>
           <button type="button" class="btn btn-ghost" data-action="edit-playtest">Rename</button>
           <button type="button" class="btn btn-danger" data-action="delete-playtest">Delete</button>
@@ -369,11 +367,9 @@ function filteredIssues(kind) {
   return state.issues
     .filter(i =>
       i.type === kind &&
-      (f.status === "all" || i.status === f.status) &&
       (f.category === "all" || i.category === f.category) &&
       (f.source === "all" || i.sourceId === f.source))
     .sort((a, b) =>
-      (a.status === b.status ? 0 : a.status === "open" ? -1 : 1) ||
       SEV_RANK[b.severity] - SEV_RANK[a.severity] ||
       b.created - a.created);
 }
@@ -394,15 +390,11 @@ function issuesDetailHTML(kind) {
         </div>
       </div>
       <div class="dt-sub">
-        <span>${issues.length} ${isSug ? "suggestion" : "issue"}${issues.length === 1 ? "" : "s"} shown,
-              ${issues.filter(i => i.status === "open").length} open</span>
+        <span>${issues.length} ${isSug ? "suggestion" : "issue"}${issues.length === 1 ? "" : "s"} shown</span>
       </div>
     </div>
     <div class="tab-body">
       <div class="issues-toolbar">
-        ${["all", "open", "resolved"].map(s => `
-          <button type="button" class="filter-chip${f.status === s ? " on" : ""}"
-                  data-action="filter" data-group="status" data-value="${s}">${s[0].toUpperCase() + s.slice(1)}</button>`).join("")}
         ${(f.category !== "all" || f.source !== "all") ? `
           <button type="button" class="btn btn-ghost" data-action="clear-filters">Clear filters ✕</button>` : ""}
       </div>
@@ -424,13 +416,12 @@ function issueCardHTML(issue) {
     `<option value="${id}" ${issue.sourceId === id ? "selected" : ""}>${esc(sourceName(id))}</option>`).join("");
 
   return `
-    <div class="issue-card ${issue.status}${open ? " open" : ""}">
+    <div class="issue-card${open ? " open" : ""}">
       <button class="issue-head" type="button" data-action="expand-issue" data-id="${issue.id}">
         <span class="chip category"${issue.category ? ` style="border-color:${catColor(issue.category)}; color:${catColor(issue.category)}"` : ""}>${esc(catName(issue.category))}</span>
         <span class="issue-title">${esc(issue.title)}</span>
         <span class="chip source">${esc(sourceName(issue.sourceId))}</span>
         <span class="issue-meta">${fmtDate(issue.created, { month: "short", day: "numeric" })}${issue.images.length ? ` · ${issue.images.length} img` : ""}${issue.consoleLog ? " · console" : ""}</span>
-        <span class="chip ${issue.status === "resolved" ? "resolved" : "active"}">${issue.status}</span>
         <span>${open ? "▾" : "▸"}</span>
       </button>
       <div class="issue-body">
@@ -444,7 +435,6 @@ function issueCardHTML(issue) {
         ${thumbs ? `<div class="thumb-grid">${thumbs}</div>` : ""}
         <div class="issue-actions">
           <button type="button" class="btn" data-action="edit-issue" data-id="${issue.id}">Edit</button>
-          <button type="button" class="btn" data-action="toggle-issue" data-id="${issue.id}">${issue.status === "open" ? "Mark resolved" : "Reopen"}</button>
           <button type="button" class="btn btn-danger" data-action="delete-issue" data-id="${issue.id}">Delete</button>
         </div>
       </div>
@@ -720,7 +710,7 @@ document.body.addEventListener("click", e => {
     render();
   } else if (action === "view-issues") {
     ui.view = "issues";
-    ui.filter = { status: "all", category: "all", source: el.dataset.id };
+    ui.filter = { category: "all", source: el.dataset.id };
     render();
   } else if (action === "filter") {
     ui.filter[el.dataset.group] = el.dataset.value;
@@ -762,9 +752,6 @@ document.body.addEventListener("click", e => {
   } else if (action === "expand-issue") {
     ui.openIssue = ui.openIssue === el.dataset.id ? null : el.dataset.id;
     render();
-  } else if (action === "toggle-issue") {
-    const issue = state.issues.find(i => i.id === el.dataset.id);
-    if (issue) { issue.status = issue.status === "open" ? "resolved" : "open"; save(); render(); }
   } else if (action === "delete-issue") {
     state.issues = state.issues.filter(i => i.id !== el.dataset.id);
     save();
