@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Synapse Testing Board</title>
+<style>
+  /* Monochrome blank board. Colors are grayscale only. */
+  :root {
+    --bg: #101113;
+    --surface: #17181b;
+    --line: #26282c;
+    --text-dim: #6b6e74;
+    --text: #c8cad0;
+  }
+
+  * {
+    margin: 0;
+    padding: 0;
+    box-sizing: border-box;
+  }
+
+  html, body {
+    height: 100%;
+  }
+
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto,
+      "Helvetica Neue", Arial, sans-serif;
+    display: flex;
+    flex-direction: column;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 24px;
+    height: 56px;
+    border-bottom: 1px solid var(--line);
+    background: var(--surface);
+    flex: 0 0 auto;
+  }
+
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+
+  .brand-mark {
+    width: 10px;
+    height: 10px;
+    border-radius: 2px;
+    background: var(--text);
+  }
+
+  .brand-name {
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--text);
+  }
+
+  .brand-sub {
+    font-size: 13px;
+    letter-spacing: 0.06em;
+    color: var(--text-dim);
+  }
+
+  main {
+    flex: 1 1 auto;
+    /* Empty board canvas with a faint dot grid. */
+    background-image: radial-gradient(var(--line) 1px, transparent 1px);
+    background-size: 28px 28px;
+    background-position: 14px 14px;
+  }
+
+  footer {
+    display: flex;
+    align-items: center;
+    padding: 0 24px;
+    height: 32px;
+    border-top: 1px solid var(--line);
+    background: var(--surface);
+    flex: 0 0 auto;
+  }
+
+  footer span {
+    font-size: 11px;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--text-dim);
+  }
+</style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <div class="brand-mark"></div>
+      <span class="brand-name">Synapse Testing</span>
+    </div>
+    <span class="brand-sub">Board</span>
+  </header>
+
+  <main id="board"></main>
+
+  <footer>
+    <span>Empty</span>
+  </footer>
+</body>
+</html>
