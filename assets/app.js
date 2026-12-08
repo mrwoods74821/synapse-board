@@ -1,59 +1,24 @@
-/* Project Synapse playtest coordinator. Vanilla JS, localStorage-backed. */
+/* Project Synapse playtest coordinator. Vanilla JS, localStorage-backed.
+   Store v2: playtests hold checklists only. Issues are top-level records
+   tagged with a source (a playtest id or "general") and a user-named
+   category. */
 "use strict";
 
-const STORE_KEY = "synapse.…s.v1";
-const GENERAL_ID = "general";
+const STORE_KEY = "synapse.…s.v2";
+const OLD_KEY = "synapse.…s.v1";
+const GENERAL = "general";
 const SEVERITIES = ["low", "medium", "high", "blocker"];
 const SEV_RANK = { low: 0, medium: 1, high: 2, blocker: 3 };
+const DEFAULT_CATEGORIES = ["Gameplay", "Crash / stability", "Networking", "UI / HUD"];
 
 const uid = () =>
   (crypto.randomUUID ? crypto.randomUUID() : "id-" + Date.now() + "-" + Math.random().toString(36).slice(2));
 
 /* ---------- State ---------- */
 
-const state = { playtests: load(), selected: null };
-const ui = {
-  tab: "checklist",
-  issueFilter: "all",
-  openIssue: null,
-  editingItem: null,
-  refocus: null,
-};
-
-function load() {
-  try {
-    const data = JSON.parse(localStorage.getItem(STORE_KEY));
-    if (data && Array.isArray(data.playtests)) {
-      return ensureGeneral(data.playtests.map(normalizePlaytest));
-    }
-  } catch (e) { /* corrupted store starts fresh */ }
-  return ensureGeneral([]);
-}
-
-/* The general bucket is always present so staff can log issues
-   outside playtest sessions. */
-function ensureGeneral(list) {
-  if (!list.some(p => p.kind === "general")) {
-    list.unshift(normalizePlaytest({
-      id: GENERAL_ID, kind: "general", name: "General issues",
-      status: "active", created: 0,
-    }));
-  }
-  return list;
-}
-
-function save() {
-  try {
-    localStorage.setItem(STORE_KEY, JSON.stringify({ playtests: state.playtests }));
-  } catch (e) {
-    alert("Could not save. Browser storage may be full. Use Export JSON to back up.");
-  }
-}
-
 function normalizePlaytest(pt) {
   return {
     id: pt.id || uid(),
-    kind: pt.kind === "general" ? "general" : "playtest",
     name: String(pt.name || "Untitled playtest"),
     date: /^\d{4}-\d{2}-\d{2}$/.test(pt.date) ? pt.date : todayISO(),
     status: ["planned", "active", "archived"].includes(pt.status) ? pt.status : "planned",
@@ -61,25 +26,89 @@ function normalizePlaytest(pt) {
     checklist: Array.isArray(pt.checklist) ? pt.checklist.map(i => ({
       id: i.id || uid(), text: String(i.text || ""), done: !!i.done,
     })) : [],
-    issues: Array.isArray(pt.issues) ? pt.issues.map(i => ({
-      id: i.id || uid(),
-      title: String(i.title || "Untitled issue"),
-      severity: SEVERITIES.includes(i.severity) ? i.severity : "medium",
-      status: i.status === "resolved" ? "resolved" : "open",
-      notes: String(i.notes || ""),
-      images: Array.isArray(i.images) ? i.images.filter(x => x && x.dataUrl) : [],
-      created: i.created || Date.now(),
-    })) : [],
   };
 }
 
+function normalizeIssue(iss) {
+  return {
+    id: iss.id || uid(),
+    title: String(iss.title || "Untitled issue"),
+    severity: SEVERITIES.includes(iss.severity) ? iss.severity : "medium",
+    category: String(iss.category || "").trim(),
+    sourceId: iss.sourceId || GENERAL,
+    status: iss.status === "resolved" ? "resolved" : "open",
+    notes: String(iss.notes || ""),
+    images: Array.isArray(iss.images) ? iss.images.filter(x => x && x.dataUrl) : [],
+    created: iss.created || Date.now(),
+  };
+}
+
+function normalizeV2(data) {
+  return {
+    version: 2,
+    playtests: (data.playtests || []).map(normalizePlaytest),
+    issues: (data.issues || []).map(normalizeIssue),
+    categories: Array.isArray(data.categories) && data.categories.length
+      ? [...new Set(data.categories.map(c => String(c).trim()).filter(Boolean))]
+      : DEFAULT_CATEGORIES.slice(),
+  };
+}
+
+/* v1 kept issues nested inside playtests and used a pseudo playtest with
+   kind "general" for the general log. Flatten both into v2 records. */
+function migrateFromV1(v1) {
+  const out = { version: 2, playtests: [], issues: [], categories: DEFAULT_CATEGORIES.slice() };
+  for (const pt of v1.playtests || []) {
+    const isGen = pt.kind === "general" || pt.id === GENERAL;
+    const pid = isGen ? null : (pt.id || uid());
+    if (pid) out.playtests.push(normalizePlaytest(Object.assign({}, pt, { id: pid })));
+    for (const iss of Array.isArray(pt.issues) ? pt.issues : []) {
+      out.issues.push(normalizeIssue(Object.assign({}, iss, {
+        sourceId: isGen ? GENERAL : pid,
+      })));
+    }
+  }
+  return out;
+}
+
+function loadState() {
+  let v2 = null;
+  try { v2 = JSON.parse(localStorage.getItem(STORE_KEY)); } catch (e) { v2 = null; }
+  if (v2 && v2.version === 2 && Array.isArray(v2.playtests)) return normalizeV2(v2);
+  let v1 = null;
+  try { v1 = JSON.parse(localStorage.getItem(OLD_KEY)); } catch (e) { v1 = null; }
+  if (v1 && Array.isArray(v1.playtests)) return normalizeV2(migrateFromV1(v1));
+  return normalizeV2({ playtests: [], issues: [] });
+}
+
+const state = loadState();
+const ui = {
+  view: "playtests",          // "playtests" | "issues"
+  filter: { status: "all", category: "all", source: "all" },
+  openIssue: null,
+  editingItem: null,
+  refocus: null,
+  cancelEdit: false,
+};
+
+function save() {
+  try {
+    localStorage.setItem(STORE_KEY, JSON.stringify(state));
+  } catch (e) {
+    alert("Could not save. Browser storage may be full. Use Export JSON to back up.");
+  }
+}
+
+/* ---------- Helpers ---------- */
+
 const byId = id => state.playtests.find(p => p.id === id);
 const selected = () => (state.selected ? byId(state.selected) : null);
-/* Function declaration (hoisted): called during state boot, before
-   later const lines run. */
+/* Function declaration (hoisted): used during state boot. */
 function todayISO() { return new Date().toISOString().slice(0, 10); }
 
-/* ---------- Formatting ---------- */
+const sourceName = id => (id === GENERAL ? "General" : (byId(id) ? byId(id).name : "Removed playtest"));
+const issuesOf = sourceId => state.issues.filter(i => i.sourceId === sourceId);
+const catName = c => c || "Uncategorized";
 
 function esc(s) {
   return String(s).replace(/[&<>"']/g, c => ({
@@ -105,111 +134,155 @@ function dayHint(pt) {
 
 /* ---------- Sidebar ---------- */
 
+const sideFootHTML = `
+  <div class="side-foot">
+    <button id="export-btn" class="btn btn-ghost" type="button" data-action="export">Export JSON</button>
+    <button id="import-btn" class="btn btn-ghost" type="button" data-action="import">Import JSON</button>
+    <input id="import-file" type="file" accept="application/json,.json" hidden>
+  </div>`;
+
+function viewNavHTML() {
+  const open = state.issues.filter(i => i.status === "open").length;
+  return `
+  <div class="viewnav">
+    <button type="button" data-action="view" data-view="playtests"
+            class="${ui.view === "playtests" ? "on" : ""}">Playtests</button>
+    <button type="button" data-action="view" data-view="issues"
+            class="${ui.view === "issues" ? "on" : ""}">Issues${open ? ` (${open})` : ""}</button>
+  </div>`;
+}
+
 function renderSidebar() {
-  const card = (pt, meta) => `
+  document.getElementById("sidebar").innerHTML = viewNavHTML() +
+    (ui.view === "playtests" ? playtestsSidebarHTML() : issuesSidebarHTML()) +
+    sideFootHTML;
+}
+
+function playtestsSidebarHTML() {
+  let list = "";
+  const groups = [["Active", "active"], ["Planned", "planned"], ["Archived", "archived"]];
+  for (const [label, status] of groups) {
+    const pts = state.playtests
+      .filter(p => p.status === status)
+      .sort((a, b) => a.date.localeCompare(b.date) || a.created - b.created);
+    if (!pts.length) continue;
+    list += `<div class="pl-group">${label}</div>`;
+    for (const pt of pts) {
+      const done = pt.checklist.filter(i => i.done).length;
+      const issues = issuesOf(pt.id);
+      const openIssues = issues.filter(i => i.status === "open").length;
+      list += `
         <button class="pl-card${pt.id === state.selected ? " selected" : ""}"
                 type="button" data-action="select" data-id="${pt.id}">
           <span class="pl-name">${esc(pt.name)}</span>
-          <span class="pl-meta">${meta}</span>
-        </button>`;
-
-  let html = "";
-
-  const general = state.playtests.filter(p => p.kind === "general");
-  if (general.length) {
-    html += '<div class="pl-group">General</div>';
-    for (const pt of general) {
-      const openIssues = pt.issues.filter(i => i.status === "open").length;
-      html += card(pt, `
-        <span class="pl-hint">${pt.issues.length} issue${pt.issues.length === 1 ? "" : "s"}${openIssues ? ` (${openIssues} open)` : ""}</span>`);
-    }
-  }
-
-  const groups = [
-    ["Active", "active"],
-    ["Planned", "planned"],
-    ["Archived", "archived"],
-  ];
-  for (const [label, status] of groups) {
-    const pts = state.playtests
-      .filter(p => p.status === status && p.kind !== "general")
-      .sort((a, b) => a.date.localeCompare(b.date) || a.created - b.created);
-    if (!pts.length) continue;
-    html += `<div class="pl-group">${label}</div>`;
-    for (const pt of pts) {
-      const done = pt.checklist.filter(i => i.done).length;
-      const openIssues = pt.issues.filter(i => i.status === "open").length;
-      html += card(pt, `
+          <span class="pl-meta">
             ${fmtDate(pt.date, { month: "short", day: "numeric" })}
             ${dayHint(pt)}
-            <span class="pl-hint">${done}/${pt.checklist.length} · ${pt.issues.length} issue${pt.issues.length === 1 ? "" : "s"}${openIssues && status !== "archived" ? ` (${openIssues} open)` : ""}</span>`);
+            <span class="pl-hint">${done}/${pt.checklist.length} · ${issues.length} issue${issues.length === 1 ? "" : "s"}${openIssues && status !== "archived" ? ` (${openIssues} open)` : ""}</span>
+          </span>
+        </button>`;
     }
   }
-  document.getElementById("playtest-list").innerHTML =
-    html || '<div class="empty-state" style="padding:24px 12px">No playtests yet.</div>';
+  return `
+    <div class="side-head">
+      <span class="side-title">Playtests</span>
+      <button class="btn btn-accent" type="button" data-action="new-playtest">+ New</button>
+    </div>
+    <nav class="side-scroll">${list || '<div class="empty-side">No playtests yet.</div>'}</nav>`;
+}
+
+function issuesSidebarHTML() {
+  const f = ui.filter;
+  const row = (group, value, label, count, extra = "") => `
+    <button type="button" class="filt${f[group] === value ? " on" : ""}"
+            data-action="filter" data-group="${group}" data-value="${esc(value)}">
+      <span>${esc(label)}</span>
+      <span class="filt-right"><span class="filt-count">${count}</span>${extra}</span>
+    </button>`;
+
+  const cats = [
+    row("category", "all", "All issues", state.issues.length),
+    ...state.categories.map(c => {
+      const inUse = state.issues.some(i => i.category === c);
+      const tools = `
+        <span class="filt-tools">
+          <span class="icon-btn" data-action="rename-category" data-name="${esc(c)}" title="Rename category">✎</span>
+          <span class="icon-btn" data-action="delete-category" data-name="${esc(c)}" title="${inUse ? "Issues move to Uncategorized" : "Delete category"}">${inUse ? "!" : "✕"}</span>
+        </span>`;
+      return row("category", c, c, state.issues.filter(i => i.category === c).length, tools);
+    }),
+    row("category", "", "Uncategorized", state.issues.filter(i => !i.category).length),
+  ].join("");
+
+  const sources = [
+    row("source", "all", "All sources", state.issues.length),
+    row("source", GENERAL, "General", issuesOf(GENERAL).length),
+    ...state.playtests.map(pt => row("source", pt.id, pt.name, issuesOf(pt.id).length)),
+  ].join("");
+
+  return `
+    <div class="side-head">
+      <span class="side-title">Issues</span>
+      <button class="btn btn-accent" type="button" data-action="new-issue">+ Report</button>
+    </div>
+    <nav class="side-scroll">
+      <div class="pl-group">Categories</div>
+      ${cats}
+      <form class="add-cat" data-form="add-category">
+        <input name="name" placeholder="New category name" maxlength="40" aria-label="New category">
+        <button type="submit" class="btn">Add</button>
+      </form>
+      <div class="pl-group">Sources</div>
+      ${sources}
+    </nav>`;
 }
 
 /* ---------- Detail ---------- */
 
 function renderDetail() {
   const el = document.getElementById("detail");
-  const pt = selected();
-  if (!pt) {
-    el.innerHTML = `
-      <div class="empty-state">
-        Select a playtest or create one<br>
-        to manage its checklist and issue reports.
-      </div>`;
-    return;
-  }
-
-  const isGeneral = pt.kind === "general";
-  if (isGeneral) ui.tab = "issues";
-
-  const done = pt.checklist.filter(i => i.done).length;
-  const openIssues = pt.issues.filter(i => i.status === "open").length;
-  const pct = pt.checklist.length ? Math.round(100 * done / pt.checklist.length) : 0;
-
-  const seg = isGeneral ? "" : `
-        <div class="seg" role="group" aria-label="Playtest status">
-          ${["planned", "active", "archived"].map(s => `
-            <button type="button" data-action="status" data-status="${s}"
-                    class="${pt.status === s ? "on" : ""}">${s[0].toUpperCase() + s.slice(1)}</button>`).join("")}
-        </div>`;
-  const delBtn = isGeneral ? "" :
-    '<button type="button" class="btn btn-danger" data-action="delete-playtest">Delete</button>';
-  const subMeta = isGeneral
-    ? `<span>Shared issue log for findings outside playtest sessions.</span>`
-    : `<span>Playtest date: <strong style="color:var(--text)">${fmtDate(pt.date)}</strong></span>
-        <span>Checklist: ${done}/${pt.checklist.length} passed (${pct}%)</span>`;
-  const checklistTab = isGeneral ? "" : `
-      <button type="button" data-action="tab" data-tab="checklist" class="${ui.tab === "checklist" ? "on" : ""}">Checklist<span class="tab-count">${done}/${pt.checklist.length}</span></button>`;
-
-  el.innerHTML = `
-    <div class="dt-head">
-      <div class="dt-title-row">
-        <h2>${esc(pt.name)}</h2>
-        ${seg}
-        <div class="dt-actions">
-          <button type="button" class="btn btn-ghost" data-action="edit-playtest">Rename</button>
-          ${delBtn}
-        </div>
-      </div>
-      <div class="dt-sub">
-        ${subMeta}
-        <span>Issues: ${openIssues} open, ${pt.issues.length - openIssues} resolved</span>
-      </div>
-    </div>
-    <div class="dt-tabs">${checklistTab}
-      <button type="button" data-action="tab" data-tab="issues" class="on">Issues<span class="tab-count">${openIssues ? openIssues + " open" : pt.issues.length}</span></button>
-    </div>
-    <div class="tab-body">${!isGeneral && ui.tab === "checklist" ? checklistHTML(pt, pct) : issuesHTML(pt)}</div>`;
-
+  el.innerHTML = ui.view === "playtests" ? playtestDetailHTML() : issuesDetailHTML();
   if (ui.refocus) {
     const target = el.querySelector(ui.refocus);
     if (target) target.focus();
     ui.refocus = null;
   }
+}
+
+function playtestDetailHTML() {
+  const pt = selected();
+  if (!pt) {
+    return '<div class="empty-state">Select a playtest or create one<br>to manage its test checklist.</div>';
+  }
+  const done = pt.checklist.filter(i => i.done).length;
+  const pct = pt.checklist.length ? Math.round(100 * done / pt.checklist.length) : 0;
+  const issues = issuesOf(pt.id);
+  const openIssues = issues.filter(i => i.status === "open").length;
+
+  return `
+    <div class="dt-head">
+      <div class="dt-title-row">
+        <h2>${esc(pt.name)}</h2>
+        <div class="seg" role="group" aria-label="Playtest status">
+          ${["planned", "active", "archived"].map(s => `
+            <button type="button" data-action="status" data-status="${s}"
+                    class="${pt.status === s ? "on" : ""}">${s[0].toUpperCase() + s.slice(1)}</button>`).join("")}
+        </div>
+        <div class="dt-actions">
+          <button type="button" class="btn" data-action="view-issues" data-id="${pt.id}">
+            ${openIssues ? `${openIssues} open issue${openIssues === 1 ? "" : "s"}` : "Issues"} →
+          </button>
+          <button type="button" class="btn btn-ghost" data-action="edit-playtest">Rename</button>
+          <button type="button" class="btn btn-danger" data-action="delete-playtest">Delete</button>
+        </div>
+      </div>
+      <div class="dt-sub">
+        <span>Playtest date: <strong style="color:var(--text)">${fmtDate(pt.date)}</strong></span>
+        <span>Checklist: ${done}/${pt.checklist.length} passed (${pct}%)</span>
+        <span>Logged issues: ${issues.length}</span>
+      </div>
+    </div>
+    <div class="tab-body">${checklistHTML(pt, pct)}</div>`;
 }
 
 function checklistHTML(pt, pct) {
@@ -239,49 +312,87 @@ function checklistHTML(pt, pct) {
     </form>`;
 }
 
-function issuesHTML(pt) {
-  let issues = [...pt.issues];
-  if (ui.issueFilter !== "all") {
-    issues = issues.filter(i => i.status === ui.issueFilter);
-  }
-  issues.sort((a, b) =>
-    (a.status === b.status ? 0 : a.status === "open" ? -1 : 1) ||
-    SEV_RANK[b.severity] - SEV_RANK[a.severity] ||
-    b.created - a.created);
+/* ---------- Issues view ---------- */
 
-  const cards = issues.map(issue => {
-    const open = ui.openIssue === issue.id;
-    const thumbs = issue.images.map(img =>
-      `<img class="thumb" src="${img.dataUrl}" alt="${esc(img.name || "issue image")}"
-            data-action="lightbox" data-src="${img.dataUrl}">`).join("");
-    return `
-      <div class="issue-card ${issue.status}${open ? " open" : ""}">
-        <button class="issue-head" type="button" data-action="expand-issue" data-id="${issue.id}">
-          <span class="chip ${issue.severity}">${issue.severity}</span>
-          <span class="issue-title">${esc(issue.title)}</span>
-          <span class="issue-meta">${fmtDate(issue.created, { month: "short", day: "numeric" })}${issue.images.length ? ` · ${issue.images.length} img` : ""}</span>
-          <span class="chip ${issue.status === "resolved" ? "resolved" : "active"}">${issue.status}</span>
-          <span>${open ? "▾" : "▸"}</span>
-        </button>
-        <div class="issue-body">
-          <div class="issue-notes${issue.notes ? "" : " empty"}">${issue.notes ? esc(issue.notes) : "No notes recorded."}</div>
-          ${thumbs ? `<div class="thumb-grid">${thumbs}</div>` : ""}
-          <div class="issue-actions">
-            <button type="button" class="btn" data-action="toggle-issue" data-id="${issue.id}">${issue.status === "open" ? "Mark resolved" : "Reopen"}</button>
-            <button type="button" class="btn btn-danger" data-action="delete-issue" data-id="${issue.id}">Delete</button>
-          </div>
-        </div>
-      </div>`;
-  }).join("");
+function filteredIssues() {
+  const f = ui.filter;
+  return state.issues
+    .filter(i =>
+      (f.status === "all" || i.status === f.status) &&
+      (f.category === "all" || i.category === f.category) &&
+      (f.source === "all" || i.sourceId === f.source))
+    .sort((a, b) =>
+      (a.status === b.status ? 0 : a.status === "open" ? -1 : 1) ||
+      SEV_RANK[b.severity] - SEV_RANK[a.severity] ||
+      b.created - a.created);
+}
+
+function issuesDetailHTML() {
+  const f = ui.filter;
+  const issues = filteredIssues();
+  const scope = f.source !== "all" ? sourceName(f.source)
+    : f.category !== "all" ? catName(f.category) : "All issues";
 
   return `
-    <div class="issues-toolbar">
-      ${["all", "open", "resolved"].map(f => `
-        <button type="button" class="filter-chip${ui.issueFilter === f ? " on" : ""}"
-                data-action="filter-issues" data-filter="${f}">${f[0].toUpperCase() + f.slice(1)}</button>`).join("")}
-      <button type="button" class="btn btn-accent" data-action="new-issue">+ Report issue</button>
+    <div class="dt-head">
+      <div class="dt-title-row">
+        <h2>${esc(scope)}</h2>
+        <div class="dt-actions">
+          <button type="button" class="btn btn-accent" data-action="new-issue">+ Report issue</button>
+        </div>
+      </div>
+      <div class="dt-sub">
+        <span>${issues.length} issue${issues.length === 1 ? "" : "s"} shown,
+              ${issues.filter(i => i.status === "open").length} open</span>
+      </div>
     </div>
-    ${cards || `<div class="empty-state">No ${ui.issueFilter === "all" ? "" : ui.issueFilter + " "}issue reports${pt.issues.length ? " match this filter" : " yet"}.<br>Report anything a tester runs into during this playtest.</div>`}`;
+    <div class="tab-body">
+      <div class="issues-toolbar">
+        ${["all", "open", "resolved"].map(s => `
+          <button type="button" class="filter-chip${f.status === s ? " on" : ""}"
+                  data-action="filter" data-group="status" data-value="${s}">${s[0].toUpperCase() + s.slice(1)}</button>`).join("")}
+        ${(f.category !== "all" || f.source !== "all") ? `
+          <button type="button" class="btn btn-ghost" data-action="clear-filters">Clear filters ✕</button>` : ""}
+      </div>
+      ${issues.map(issueCardHTML).join("") ||
+        `<div class="empty-state">No issues match this view.<br>Report anything staff or testers run into.</div>`}
+    </div>`;
+}
+
+function issueCardHTML(issue) {
+  const open = ui.openIssue === issue.id;
+  const thumbs = issue.images.map(img =>
+    `<img class="thumb" src="${img.dataUrl}" alt="${esc(img.name || "issue image")}"
+          data-action="lightbox" data-src="${img.dataUrl}">`).join("");
+  const catOpts = ["", ...state.categories].map(c =>
+    `<option value="${esc(c)}" ${issue.category === c ? "selected" : ""}>${esc(catName(c))}</option>`).join("");
+  const srcOpts = [GENERAL, ...state.playtests.map(p => p.id)].map(id =>
+    `<option value="${id}" ${issue.sourceId === id ? "selected" : ""}>${esc(sourceName(id))}</option>`).join("");
+
+  return `
+    <div class="issue-card ${issue.status}${open ? " open" : ""}">
+      <button class="issue-head" type="button" data-action="expand-issue" data-id="${issue.id}">
+        <span class="chip category">${esc(catName(issue.category))}</span>
+        <span class="issue-title">${esc(issue.title)}</span>
+        <span class="chip source">${esc(sourceName(issue.sourceId))}</span>
+        <span class="issue-meta">${fmtDate(issue.created, { month: "short", day: "numeric" })}${issue.images.length ? ` · ${issue.images.length} img` : ""}</span>
+        <span class="chip ${issue.status === "resolved" ? "resolved" : "active"}">${issue.status}</span>
+        <span>${open ? "▾" : "▸"}</span>
+      </button>
+      <div class="issue-body">
+        <div class="issue-meta-row">
+          <span class="chip ${issue.severity}">${issue.severity}</span>
+          <select class="inline-select" data-action="set-category" data-id="${issue.id}" aria-label="Category">${catOpts}</select>
+          <select class="inline-select" data-action="set-source" data-id="${issue.id}" aria-label="Source">${srcOpts}</select>
+        </div>
+        <div class="issue-notes${issue.notes ? "" : " empty"}">${issue.notes ? esc(issue.notes) : "No notes recorded."}</div>
+        ${thumbs ? `<div class="thumb-grid">${thumbs}</div>` : ""}
+        <div class="issue-actions">
+          <button type="button" class="btn" data-action="toggle-issue" data-id="${issue.id}">${issue.status === "open" ? "Mark resolved" : "Reopen"}</button>
+          <button type="button" class="btn btn-danger" data-action="delete-issue" data-id="${issue.id}">Delete</button>
+        </div>
+      </div>
+    </div>`;
 }
 
 function render() {
@@ -305,8 +416,14 @@ function openDialog(html) {
 
 function playtestModal(pt) {
   const editing = !!pt;
-  const isGeneral = editing && pt.kind === "general";
-  const dateRow = isGeneral ? "" : `
+  openDialog(`
+    <h3>${editing ? "Edit playtest" : "New playtest"}</h3>
+    <form data-form="playtest">
+      <div class="field">
+        <label for="pt-name">Name</label>
+        <input id="pt-name" name="name" maxlength="120" required
+               placeholder="e.g. Build 0.4.2 outdoor pass" value="${editing ? esc(pt.name) : ""}">
+      </div>
       <div class="field-row">
         <div class="field">
           <label for="pt-date">Date</label>
@@ -319,25 +436,43 @@ function playtestModal(pt) {
               <option value="${s}" ${editing ? (pt.status === s ? "selected" : "") : (s === "active" ? "selected" : "")}>${s[0].toUpperCase() + s.slice(1)}</option>`).join("")}
           </select>
         </div>
-      </div>`;
-  openDialog(`
-    <h3>${editing ? (isGeneral ? "Rename general log" : "Edit playtest") : "New playtest"}</h3>
-    <form data-form="playtest">
-      <div class="field">
-        <label for="pt-name">Name</label>
-        <input id="pt-name" name="name" maxlength="120" required
-               placeholder="e.g. Build 0.4.2 outdoor pass" value="${editing ? esc(pt.name) : ""}">
       </div>
-      ${dateRow}
       <div class="dialog-actions">
         <button type="button" class="btn" data-action="close-modal">Cancel</button>
         <button type="submit" class="btn btn-accent">${editing ? "Save" : "Create"}</button>
       </div>
     </form>`);
+  modalRoot.__editId = pt ? pt.id : "";
   document.getElementById("pt-name").focus();
 }
 
-function issueModal(pt) {
+function renameCategoryModal(old) {
+  openDialog(`
+    <h3>Rename category</h3>
+    <form data-form="rename-category">
+      <div class="field">
+        <label for="cat-rename">Category name</label>
+        <input id="cat-rename" name="name" maxlength="60" required
+               placeholder="e.g. Level design" value="${esc(old)}">
+      </div>
+      <p class="dialog-hint">Issues filed under this category move to the new name.</p>
+      <div class="dialog-actions">
+        <button type="button" class="btn" data-action="close-modal">Cancel</button>
+        <button type="submit" class="btn btn-accent">Rename</button>
+      </div>
+    </form>`);
+  modalRoot.__renameOld = old;
+  const input = document.getElementById("cat-rename");
+  input.focus();
+  input.select();
+}
+
+function issueModal(defaultSource) {
+  const srcOpts = [GENERAL, ...state.playtests.map(p => p.id)].map(id =>
+    `<option value="${id}" ${id === defaultSource ? "selected" : ""}>${esc(sourceName(id))}</option>`).join("");
+  const catOpts = ["", ...state.categories].map(c =>
+    `<option value="${esc(c)}">${esc(catName(c))}</option>`).join("");
+
   openDialog(`
     <h3>Report issue</h3>
     <form data-form="issue">
@@ -348,11 +483,19 @@ function issueModal(pt) {
       </div>
       <div class="field-row">
         <div class="field">
+          <label for="is-category">Category</label>
+          <select id="is-category" name="category">${catOpts}</select>
+        </div>
+        <div class="field">
           <label for="is-sev">Severity</label>
           <select id="is-sev" name="severity">
             ${SEVERITIES.map(s => `<option value="${s}" ${s === "medium" ? "selected" : ""}>${s[0].toUpperCase() + s.slice(1)}</option>`).join("")}
           </select>
         </div>
+      </div>
+      <div class="field">
+        <label for="is-source">Source</label>
+        <select id="is-source" name="sourceId">${srcOpts}</select>
       </div>
       <div class="field">
         <label for="is-notes">Notes</label>
@@ -409,17 +552,18 @@ function issueModal(pt) {
     const fd = new FormData(e.target);
     const title = String(fd.get("title")).trim();
     if (!title) return;
-    pt.issues.push({
+    state.issues.push({
       id: uid(),
       title,
       severity: String(fd.get("severity")),
+      category: String(fd.get("category")),
+      sourceId: String(fd.get("sourceId")),
       status: "open",
       notes: String(fd.get("notes")).trim(),
       images: pending.slice(),
       created: Date.now(),
     });
     ui.openIssue = null;
-    ui.issueFilter = "all";
     save();
     closeModal();
     render();
@@ -454,52 +598,19 @@ function fileToImage(file) {
 
 /* ---------- Events ---------- */
 
-document.getElementById("new-playtest").addEventListener("click", () => playtestModal(null));
-
-document.getElementById("export-btn").addEventListener("click", () => {
-  const blob = new Blob([JSON.stringify({ playtests: state.playtests }, null, 2)],
-    { type: "application/json" });
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(blob);
-  a.download = `synapse-playtests-${todayISO()}.json`;
-  a.click();
-  URL.revokeObjectURL(a.href);
-});
-
-document.getElementById("import-btn").addEventListener("click", () =>
-  document.getElementById("import-file").click());
-
-document.getElementById("import-file").addEventListener("change", async e => {
-  const file = e.target.files[0];
-  if (!file) return;
-  try {
-    const data = JSON.parse(await file.text());
-    if (!data || !Array.isArray(data.playtests)) throw new Error("bad shape");
-    if (!confirm(`Import ${data.playtests.length} playtest(s)? This replaces current data.`)) return;
-    state.playtests = ensureGeneral(data.playtests.map(normalizePlaytest));
-    state.selected = state.playtests[0].id;
-    save();
-    render();
-  } catch {
-    alert("Import failed: not a valid playtest JSON export.");
-  }
-  e.target.value = "";
-});
-
-/* Delegated clicks across sidebar and detail. */
 document.body.addEventListener("click", e => {
   const el = e.target.closest("[data-action]");
   if (!el) return;
   const pt = selected();
   const action = el.dataset.action;
 
-  if (action === "select") {
-    state.selected = el.dataset.id;
-    ui.openIssue = null;
-    ui.editingItem = null;
+  if (action === "view") {
+    ui.view = el.dataset.view;
     render();
-  } else if (action === "tab") {
-    ui.tab = el.dataset.tab;
+  } else if (action === "new-playtest") {
+    playtestModal(null);
+  } else if (action === "select") {
+    state.selected = el.dataset.id;
     render();
   } else if (action === "status" && pt) {
     pt.status = el.dataset.status;
@@ -508,53 +619,119 @@ document.body.addEventListener("click", e => {
   } else if (action === "edit-playtest" && pt) {
     playtestModal(pt);
   } else if (action === "delete-playtest" && pt) {
-    if (!confirm(`Delete "${pt.name}" with its checklist and issues?`)) return;
+    const n = issuesOf(pt.id).length;
+    if (!confirm(`Delete "${pt.name}"?${n ? ` Its ${n} issue report(s) go with it.` : ""}`)) return;
     state.playtests = state.playtests.filter(p => p.id !== pt.id);
+    state.issues = state.issues.filter(i => i.sourceId !== pt.id);
     state.selected = state.playtests.length ? state.playtests[0].id : null;
     save();
     render();
-  } else if (action === "edit-item" && pt) {
-    ui.editingItem = el.dataset.id;
+  } else if (action === "view-issues") {
+    ui.view = "issues";
+    ui.filter = { status: "all", category: "all", source: el.dataset.id };
     render();
-    const input = document.querySelector(`[data-edit-item="${el.dataset.id}"]`);
-    if (input) { input.focus(); input.setSelectionRange(input.value.length, input.value.length); }
-  } else if (action === "delete-item" && pt) {
-    pt.checklist = pt.checklist.filter(i => i.id !== el.dataset.id);
+  } else if (action === "filter") {
+    ui.filter[el.dataset.group] = el.dataset.value;
+    render();
+  } else if (action === "clear-filters") {
+    ui.filter.category = "all";
+    ui.filter.source = "all";
+    render();
+  } else if (action === "rename-category") {
+    e.stopPropagation();
+    renameCategoryModal(el.dataset.name);
+  } else if (action === "delete-category") {
+    e.stopPropagation();
+    const name = el.dataset.name;
+    const inUse = state.issues.filter(i => i.category === name).length;
+    if (inUse && !confirm(`"${name}" is used by ${inUse} issue(s). They will become Uncategorized.`)) return;
+    state.categories = state.categories.filter(c => c !== name);
+    state.issues.forEach(i => { if (i.category === name) i.category = ""; });
+    if (ui.filter.category === name) ui.filter.category = "all";
     save();
     render();
-  } else if (action === "new-issue" && pt) {
-    issueModal(pt);
+  } else if (action === "new-issue") {
+    ui.view = "issues";
+    issueModal(ui.filter.source !== "all" ? ui.filter.source : GENERAL);
   } else if (action === "expand-issue") {
     ui.openIssue = ui.openIssue === el.dataset.id ? null : el.dataset.id;
     render();
-  } else if (action === "toggle-issue" && pt) {
-    const issue = pt.issues.find(i => i.id === el.dataset.id);
+  } else if (action === "toggle-issue") {
+    const issue = state.issues.find(i => i.id === el.dataset.id);
     if (issue) { issue.status = issue.status === "open" ? "resolved" : "open"; save(); render(); }
-  } else if (action === "delete-issue" && pt) {
-    pt.issues = pt.issues.filter(i => i.id !== el.dataset.id);
+  } else if (action === "delete-issue") {
+    state.issues = state.issues.filter(i => i.id !== el.dataset.id);
     save();
-    render();
-  } else if (action === "filter-issues") {
-    ui.issueFilter = el.dataset.filter;
     render();
   } else if (action === "lightbox") {
     document.getElementById("lightbox-img").src = el.dataset.src;
     document.getElementById("lightbox").hidden = false;
   } else if (action === "close-modal") {
     closeModal();
+  } else if (action === "export") {
+    doExport();
+  } else if (action === "import") {
+    document.getElementById("import-file").click();
   }
 });
 
-/* Checkbox toggles. */
+function doExport() {
+  const blob = new Blob([JSON.stringify(state, null, 2)], { type: "application/json" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = `synapse-playtests-${todayISO()}.json`;
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+
 document.body.addEventListener("change", e => {
-  const box = e.target.closest('[data-action="toggle-item"]');
-  if (!box) return;
-  const pt = selected();
-  const item = pt && pt.checklist.find(i => i.id === box.dataset.id);
-  if (item) { item.done = box.checked; save(); render(); }
+  const target = e.target;
+
+  if (target.id === "import-file" && target.files[0]) {
+    const file = target.files[0];
+    file.text().then(text => {
+      let data;
+      try { data = JSON.parse(text); } catch { alert("Import failed: invalid JSON."); return; }
+      let next = null;
+      if (data && data.version === 2 && Array.isArray(data.playtests)) {
+        next = normalizeV2(data);
+      } else if (data && Array.isArray(data.playtests)) {
+        next = normalizeV2(migrateFromV1(data));
+      }
+      if (!next) { alert("Import failed: not a recognized backup file."); return; }
+      if (!confirm(`Import ${next.playtests.length} playtest(s), ${next.issues.length} issue(s)? This replaces current data.`)) return;
+      Object.assign(state, next);
+      state.selected = state.playtests.length ? state.playtests[0].id : null;
+      save();
+      render();
+    });
+    target.value = "";
+    return;
+  }
+
+  const box = target.closest('[data-action="toggle-item"]');
+  if (box) {
+    const pt = selected();
+    const item = pt && pt.checklist.find(i => i.id === box.dataset.id);
+    if (item) { item.done = box.checked; save(); render(); }
+    return;
+  }
+
+  const catSel = target.closest('[data-action="set-category"]');
+  if (catSel) {
+    const issue = state.issues.find(i => i.id === catSel.dataset.id);
+    if (issue) { issue.category = catSel.value; save(); render(); }
+    return;
+  }
+
+  const srcSel = target.closest('[data-action="set-source"]');
+  if (srcSel) {
+    const issue = state.issues.find(i => i.id === srcSel.dataset.id);
+    if (issue) { issue.sourceId = srcSel.value; save(); render(); }
+  }
 });
 
-/* Add checklist item and inline edit commits. */
+/* Forms: checklist add, category add, playtest create/edit. */
 document.body.addEventListener("submit", e => {
   const form = e.target.closest("form");
   if (!form) return;
@@ -569,17 +746,21 @@ document.body.addEventListener("submit", e => {
       save();
       render();
     }
+  } else if (form.dataset.form === "add-category") {
+    const name = new FormData(form).get("name").toString().trim();
+    if (!name) return;
+    if (state.categories.some(c => c.toLowerCase() === name.toLowerCase())) { alert("Category exists."); return; }
+    state.categories.push(name);
+    ui.filter.category = name;
+    save();
+    render();
   } else if (form.dataset.form === "playtest") {
     const fd = new FormData(form);
     const name = String(fd.get("name")).trim();
-    const editing = byId(modalRoot.__editId || "");
-    const date = fd.get("date") !== null
-      ? String(fd.get("date"))
-      : (editing ? editing.date : todayISO());
-    const status = fd.get("status") !== null
-      ? String(fd.get("status"))
-      : (editing ? editing.status : "active");
+    const date = String(fd.get("date"));
+    const status = String(fd.get("status"));
     if (!name || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return;
+    const editing = byId(modalRoot.__editId || "");
     if (editing) {
       editing.name = name;
       editing.date = date;
@@ -588,22 +769,27 @@ document.body.addEventListener("submit", e => {
       const fresh = normalizePlaytest({ id: uid(), name, date, status, created: Date.now() });
       state.playtests.push(fresh);
       state.selected = fresh.id;
-      ui.tab = "checklist";
+      ui.view = "playtests";
     }
+    save();
+    closeModal();
+    render();
+  } else if (form.dataset.form === "rename-category") {
+    const old = modalRoot.__renameOld || "";
+    const next = String(new FormData(form).get("name")).trim();
+    if (!next) return;
+    if (next === old) { closeModal(); return; }
+    if (state.categories.some(c => c.toLowerCase() === next.toLowerCase())) { alert("Category exists."); return; }
+    state.categories = state.categories.map(c => c === old ? next : c);
+    state.issues.forEach(i => { if (i.category === old) i.category = next; });
+    if (ui.filter.category === old) ui.filter.category = next;
     save();
     closeModal();
     render();
   }
 });
 
-/* Mark which playtest the dialog is editing when the form opens. */
-const origPlaytestModal = playtestModal;
-playtestModal = function (pt) {
-  origPlaytestModal(pt);
-  modalRoot.__editId = pt ? pt.id : "";
-};
-
-/* Inline edit: Enter commits, Escape cancels, blur commits. */
+/* Keys: Escape closes overlays and cancels inline edits; Enter commits edits. */
 document.body.addEventListener("keydown", e => {
   if (e.key === "Escape") {
     if (!document.getElementById("lightbox").hidden) {
@@ -621,17 +807,13 @@ document.body.addEventListener("keydown", e => {
   }
   if (e.key === "Enter") {
     const input = document.activeElement;
-    if (input && input.matches("[data-edit-item]")) {
-      commitItemEdit(input);
-    }
+    if (input && input.matches("[data-edit-item]")) commitItemEdit(input);
   }
 });
 
 document.body.addEventListener("blur", e => {
   const input = e.target;
-  if (input && input.matches && input.matches("[data-edit-item]")) {
-    commitItemEdit(input);
-  }
+  if (input && input.matches && input.matches("[data-edit-item]")) commitItemEdit(input);
 }, true);
 
 function commitItemEdit(input) {

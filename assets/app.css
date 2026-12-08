@@ -170,18 +170,153 @@ main::after {
   border-bottom: 1px solid var(--line-soft);
 }
 
+/* View switcher: Playtests / Issues. */
+.viewnav {
+  display: flex;
+  gap: 6px;
+  padding: 12px;
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.viewnav button {
+  flex: 1 1 0;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-dim);
+}
+
+.viewnav button.on {
+  background: var(--text-bright);
+  border-color: var(--text-bright);
+  color: var(--ink);
+}
+
+.viewnav button:not(.on):hover {
+  color: var(--text-bright);
+}
+
+.side-scroll {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  padding: 8px;
+}
+
+.empty-side {
+  padding: 24px 12px;
+  text-align: center;
+  color: var(--text-dim);
+  font-size: 12.5px;
+}
+
+/* Filter rows (categories, sources). */
+.filt {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  text-align: left;
+  padding: 7px 10px;
+  border-radius: 7px;
+  font-size: 13px;
+  color: var(--text-dim);
+}
+
+.filt:hover {
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.filt.on {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text-bright);
+}
+
+.filt > span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.filt-right {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: 0 0 auto;
+}
+
+.filt-count {
+  font-size: 11px;
+  color: var(--text-dim);
+}
+
+.filt-tools {
+  display: none;
+}
+
+.filt:hover .filt-tools, .filt.on .filt-tools {
+  display: inline-flex;
+}
+
+.add-cat {
+  display: flex;
+  gap: 6px;
+  padding: 8px 6px 4px;
+}
+
+.add-cat input {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 6px 8px;
+  font-size: 12.5px;
+}
+
+.add-cat .btn {
+  padding: 6px 10px;
+  font-size: 12px;
+}
+
+.chip.category {
+  border-color: #9a9a9a;
+  color: #e0e0e0;
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chip.source {
+  border-style: dashed;
+  border-color: #3a3a3a;
+  color: var(--text-dim);
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.issue-meta-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
+.inline-select {
+  font-size: 12px;
+  padding: 5px 8px;
+  color: var(--text-dim);
+}
+
 .side-title {
   font-size: 11px;
   font-weight: 700;
   letter-spacing: 0.14em;
   text-transform: uppercase;
   color: var(--text-dim);
-}
-
-#playtest-list {
-  flex: 1 1 auto;
-  overflow-y: auto;
-  padding: 8px;
 }
 
 .pl-group {
@@ -766,6 +901,12 @@ main::after {
   font-weight: 700;
   line-height: 20px;
   text-align: center;
+}
+
+.dialog-hint {
+  margin: 12px 0 0;
+  font-size: 12px;
+  color: var(--text-dim);
 }
 
 .dialog-actions {
