@@ -586,7 +586,7 @@ function issueModal(defaultSource, editIssue) {
       </div>
       <div class="dialog-actions">
         <button type="button" class="btn" data-action="close-modal">Cancel</button>
-        <button type="submit" class="btn btn-accent">${editing ? "Save changes" : "Add report"}</button>
+        <button type="submit" id="is-submit" class="btn btn-accent">${editing ? "Save changes" : (curType === "suggestion" ? "Add suggest" : "Add report")}</button>
       </div>
     </form>`);
 
@@ -620,6 +620,10 @@ function issueModal(defaultSource, editIssue) {
     addFiles([...e.dataTransfer.files]);
   });
   fileInput.addEventListener("change", () => addFiles([...fileInput.files]));
+  if (!editing) document.getElementById("is-type").addEventListener("change", e => {
+    document.getElementById("is-submit").textContent =
+      e.target.value === "suggestion" ? "Add suggest" : "Add report";
+  });
   document.getElementById("img-previews").addEventListener("click", e => {
     const btn = e.target.closest("[data-preview-x]");
     if (btn) { pending.splice(Number(btn.dataset.previewX), 1); drawPreviews(); }
