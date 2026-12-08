@@ -38,6 +38,7 @@ function normalizeIssue(iss) {
     sourceId: iss.sourceId || GENERAL,
     status: iss.status === "resolved" ? "resolved" : "open",
     notes: String(iss.notes || ""),
+    consoleLog: String(iss.consoleLog || ""),
     images: Array.isArray(iss.images) ? iss.images.filter(x => x && x.dataUrl) : [],
     created: iss.created || Date.now(),
   };
@@ -375,7 +376,7 @@ function issueCardHTML(issue) {
         <span class="chip category">${esc(catName(issue.category))}</span>
         <span class="issue-title">${esc(issue.title)}</span>
         <span class="chip source">${esc(sourceName(issue.sourceId))}</span>
-        <span class="issue-meta">${fmtDate(issue.created, { month: "short", day: "numeric" })}${issue.images.length ? ` · ${issue.images.length} img` : ""}</span>
+        <span class="issue-meta">${fmtDate(issue.created, { month: "short", day: "numeric" })}${issue.images.length ? ` · ${issue.images.length} img` : ""}${issue.consoleLog ? " · console" : ""}</span>
         <span class="chip ${issue.status === "resolved" ? "resolved" : "active"}">${issue.status}</span>
         <span>${open ? "▾" : "▸"}</span>
       </button>
@@ -386,6 +387,7 @@ function issueCardHTML(issue) {
           <select class="inline-select" data-action="set-source" data-id="${issue.id}" aria-label="Source">${srcOpts}</select>
         </div>
         <div class="issue-notes${issue.notes ? "" : " empty"}">${issue.notes ? esc(issue.notes) : "No notes recorded."}</div>
+        ${issue.consoleLog ? `<pre class="issue-console"><code>${esc(issue.consoleLog)}</code></pre>` : ""}
         ${thumbs ? `<div class="thumb-grid">${thumbs}</div>` : ""}
         <div class="issue-actions">
           <button type="button" class="btn" data-action="toggle-issue" data-id="${issue.id}">${issue.status === "open" ? "Mark resolved" : "Reopen"}</button>
@@ -502,6 +504,11 @@ function issueModal(defaultSource) {
         <textarea id="is-notes" name="notes" placeholder="Steps, location, frequency, suspected cause..."></textarea>
       </div>
       <div class="field">
+        <label for="is-console">Console errors (optional)</label>
+        <textarea id="is-console" name="consoleLog" class="console-input"
+                  placeholder="Paste console output: errors, stack traces, log spam..."></textarea>
+      </div>
+      <div class="field">
         <label>Images</label>
         <div class="dropzone" id="dropzone">Click to choose screenshots or drop them here</div>
         <input id="issue-files" type="file" accept="image/*" multiple hidden>
@@ -560,6 +567,7 @@ function issueModal(defaultSource) {
       sourceId: String(fd.get("sourceId")),
       status: "open",
       notes: String(fd.get("notes")).trim(),
+      consoleLog: String(fd.get("consoleLog")).replace(/\s+$/, ""),
       images: pending.slice(),
       created: Date.now(),
     });
