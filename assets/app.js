@@ -114,7 +114,7 @@ const state = loadState();
 const ui = {
   view: "playtests",          // "playtests" | "issues"
   filter: { category: "all", source: "all" },
-  openIssues: new Set(),    // expanded report cards; empty means all collapsed
+  collapsedIssues: new Set(),  // manually collapsed cards; empty means all open
   editingItem: null,
   refocus: null,
   cancelEdit: false,
@@ -406,7 +406,7 @@ function issuesDetailHTML(kind) {
 }
 
 function issueCardHTML(issue) {
-  const open = ui.openIssues.has(issue.id);
+  const open = !ui.collapsedIssues.has(issue.id);
   const thumbs = issue.images.map(img =>
     `<img class="thumb" src="${img.dataUrl}" alt="${esc(img.name || "issue image")}"
           data-action="lightbox" data-src="${img.dataUrl}">`).join("");
@@ -692,7 +692,7 @@ document.body.addEventListener("click", e => {
   if (action === "view") {
     if (ui.view !== el.dataset.view) {
       ui.view = el.dataset.view;
-      ui.openIssues.clear();
+      ui.collapsedIssues.clear();
     }
     render();
   } else if (action === "new-playtest") {
@@ -716,7 +716,7 @@ document.body.addEventListener("click", e => {
     render();
   } else if (action === "view-issues") {
     ui.view = "issues";
-    ui.openIssues.clear();
+    ui.collapsedIssues.clear();
     ui.filter = { category: "all", source: el.dataset.id };
     render();
   } else if (action === "filter") {
@@ -757,8 +757,8 @@ document.body.addEventListener("click", e => {
     const iss = state.issues.find(i => i.id === el.dataset.id);
     if (iss) issueModal(null, iss);
   } else if (action === "expand-issue") {
-    if (ui.openIssues.has(el.dataset.id)) ui.openIssues.delete(el.dataset.id);
-    else ui.openIssues.add(el.dataset.id);
+    if (ui.collapsedIssues.has(el.dataset.id)) ui.collapsedIssues.delete(el.dataset.id);
+    else ui.collapsedIssues.add(el.dataset.id);
     render();
   } else if (action === "delete-issue") {
     state.issues = state.issues.filter(i => i.id !== el.dataset.id);
