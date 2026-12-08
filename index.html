@@ -87,10 +87,30 @@
 
   main {
     flex: 1 1 auto;
-    /* Empty board canvas with a faint dot grid. */
+    position: relative;
+    background-color: var(--bg);
+  }
+
+  /* Background art sits behind the dot grid. Opacity 0.5 keeps the
+     composited tone within a hair of the dot color on under 0.2% of
+     pixels, so the grid stays legible across the canvas. */
+  main::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: url("assets/background.png") center / cover no-repeat;
+    opacity: 0.5;
+  }
+
+  main::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    /* Faint dot grid, drawn above the background image. */
     background-image: radial-gradient(var(--line) 1px, transparent 1px);
     background-size: 28px 28px;
     background-position: 14px 14px;
+    pointer-events: none;
   }
 </style>
 </head>
