@@ -11,7 +11,7 @@ The board's core feature set (playtests, issues, suggestions, labels, export/imp
 
 | # | Milestone | Content | Done when |
 |---|---|---|---|
-| 1 | Core board | Playtests with checklists, issues/suggestions inbox, labels, export/import, local storage | Feature list in README.md works in the browser at http://localhost:8080 |
+| 1 | Core board | Playtests with checklists, issues/suggestions inbox, labels, export/import, local storage | Feature list in README.md works in the browser at `http://localhost:8080` |
 | 2 | Quality scaffold | Orientation docs, hooks, MegaLinter, Lizard (changed mode), graphify graph | Intake commit passes pre-push gates with zero findings |
 | 3 | Next feature | To be set by Elijah after intake | TBD |
 

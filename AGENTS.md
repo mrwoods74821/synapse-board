@@ -16,7 +16,7 @@ Data-model or storage changes require `ARCHITECTURE.md` section 3 and `VISION.md
 
 | Task | Command |
 |---|---|
-| Run | `python3 serve.py 8080` (then open http://localhost:8080) |
+| Run | `python3 serve.py 8080` (then open `http://localhost:8080`) |
 | Test | `python3 tests/check_headers.py` |
 | Lint (full scan) | `git push` triggers the pre-push gate: Lizard, then MegaLinter v10.2.0 in Docker (offline) |
 | Lizard check | `.quality/lizard/.venv/bin/python .quality/lizard/lizard_check.py --head HEAD` |
@@ -61,6 +61,6 @@ Data-model or storage changes require `ARCHITECTURE.md` section 3 and `VISION.md
 
 - At intake, verify the docs/ADR and Graphify Git hooks. Repair missing hooks through the project-intake hook procedure.
 - Before committing, check all project documentation affected by the change. Update stale documentation in the same commit. Leave accurate documents unchanged.
-- `python3 tests/check_headers.py` passes and the board renders and behaves correctly at http://localhost:8080 for the changed flow.
+- `python3 tests/check_headers.py` passes and the board renders and behaves correctly at `http://localhost:8080` for the changed flow.
 - The pre-push gates (Lizard changed-mode, MegaLinter) report zero findings.
 - Completed PLAN.md tasks are ticked.

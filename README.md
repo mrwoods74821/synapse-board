@@ -14,22 +14,22 @@ Status: active, single-user, local-only.
 
 No packages to install. Python 3 is the only requirement.
 
-```
+```bash
 git clone https://github.com/mrwoods74821/synapse-board.git
 ```
 
 ## Usage
 
-Serve the board and open http://localhost:8080:
+Serve the board and open `http://localhost:8080`:
 
-```
+```bash
 python3 serve.py 8080
 ```
 
 `serve.py` is `http.server` plus `Cache-Control: no-cache`, so browsers always
 revalidate and never show a stale board after a deploy. Verify the headers with:
 
-```
+```bash
 python3 tests/check_headers.py
 ```
 
