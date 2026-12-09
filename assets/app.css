@@ -1348,3 +1348,51 @@ select option {
 .ts-text {
   overflow-wrap: anywhere;
 }
+
+/* ---------- Shared board: status line, read-only, toast ---------- */
+/* Monochrome palette is intentional; status reads from wording + weight, not
+   color. Read-only controls stay in place (so layout does not jump) but are
+   visibly inert. */
+
+.sync-line {
+  font-size: 11px;
+  color: var(--text-dim);
+  padding: 2px 2px 6px;
+  letter-spacing: 0.02em;
+}
+.sync-line.sync-loading,
+.sync-line.sync-unsaved { color: var(--text); }
+.sync-line.sync-synced { color: #9a9a9a; }
+.sync-line.sync-error,
+.sync-line.sync-conflict { color: var(--text-bright); font-weight: 600; }
+
+body.readonly [data-action][disabled],
+body.readonly form button[disabled],
+body.readonly form input[disabled],
+body.readonly form select[disabled],
+body.readonly form textarea[disabled] {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: 28px;
+  transform: translateX(-50%) translateY(20px);
+  background: #0d0d0d;
+  color: var(--text-bright);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 10px 16px;
+  font-size: 13px;
+  max-width: min(90vw, 460px);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.18s ease, transform 0.18s ease;
+  z-index: 50;
+}
+.toast.show {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0);
+}
