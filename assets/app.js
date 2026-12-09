@@ -97,6 +97,17 @@ function normalizeTopic(t) {
   };
 }
 
+function normalizeDoc(d) {
+  if (!d || typeof d !== "object") return null;
+  let url = String(d.url || "").trim();
+  if (!url) return null;
+  if (!/^https?:\/\//i.test(url) && /^[\w-]+(\.[\w-]+)+/.test(url)) url = "https://" + url;
+  if (!/^https?:\/\//i.test(url)) return null;
+  let host = url;
+  try { host = new URL(url).hostname; } catch { return null; }
+  return { id: d.id || uid(), title: String(d.title || host).slice(0, 120), url };
+}
+
 function normalizeMeeting(m) {
   return {
     id: m.id || uid(),
@@ -108,6 +119,9 @@ function normalizeMeeting(m) {
     recurrence: normalizeRecurrence(m.recurrence),
     status: m.status === "archived" ? "archived" : "scheduled",
     topics: (Array.isArray(m.topics) ? m.topics : []).map(normalizeTopic).filter(t => t.text),
+    docs: (Array.isArray(m.docs) ? m.docs : []).map(normalizeDoc).filter(Boolean),
+    manualEndedDates: (Array.isArray(m.manualEndedDates) ? m.manualEndedDates : [])
+      .filter(d => /^\d{4}-\d{2}-\d{2}$/.test(d)),
     created: m.created || Date.now(),
   };
 }
@@ -421,6 +435,41 @@ function eventEnded(rec) {
   return end != null && end < Date.now();
 }
 
+/* ---------- Meeting live state ----------
+   A timed meeting becomes live the moment its start time passes. With a
+   duration set it closes when the duration elapses; without one it is
+   open-ended and runs until you press End meeting, which records the
+   occurrence date in manualEndedDates (killing the live window and, for a
+   one-off meeting, archiving it). Active is derived: stored status stays
+   scheduled/archived so the notifier keeps its simple contract. */
+
+function manualEndedNow(m) {
+  return (!m.recurrence || m.recurrence.freq === "none") &&
+    (m.manualEndedDates || []).includes(m.date);
+}
+
+function activeWindow(m) {
+  if (m.status === "archived" || !m.time) return null;
+  const ended = m.manualEndedDates || [];
+  const now = Date.now();
+  let best = null;
+  for (const d of occurrenceDates(m)) {
+    if (ended.includes(d)) continue;
+    const s = zonedWallTimeToUtc(d, m.time, m.tz);
+    if (s != null && s <= now && (!best || s > best.start)) best = { date: d, start: s };
+  }
+  if (!best) return null;
+  if (m.duration && now > best.start + m.duration * 60000) return null;
+  return best;
+}
+
+const meetingActive = m => activeWindow(m) != null;
+
+function meetingClosed(m) {
+  return manualEndedNow(m) ||
+    ((m.time && m.duration) || !m.time) && eventEnded(m);
+}
+
 function seriesFinished(rec) {
   const last = lastOccurrenceDate(rec);
   return last != null && last < todayISO();
@@ -476,7 +525,8 @@ function daysUntil(dateStr) {
 }
 
 function meetingHint(m) {
-  if (eventEnded(m)) return '<span class="pl-hint">Ended</span>';
+  if (meetingActive(m)) return '<span class="pl-hint live">● Active</span>';
+  if (meetingClosed(m)) return '<span class="pl-hint">Ended</span>';
   const days = daysUntil(nextOccurrence(m));
   if (days < 0) return '<span class="pl-hint">Past</span>';
   if (days === 0) return '<span class="pl-hint">Today</span>';
@@ -569,8 +619,8 @@ function meetingsSidebarHTML() {
     .slice()
     .sort((a, b) => nextOccurrence(a).localeCompare(nextOccurrence(b)) || a.created - b.created);
   const today = todayISO();
-  const upcoming = sorted.filter(m => !eventEnded(m));
-  const past = sorted.filter(m => eventEnded(m)).reverse();
+  const upcoming = sorted.filter(m => !meetingClosed(m));
+  const past = sorted.filter(m => meetingClosed(m)).reverse();
   const card = m => `
     <button class="pl-card${m.id === state.selectedMeeting ? " selected" : ""}"
             type="button" data-action="select-meeting" data-id="${m.id}">
@@ -740,6 +790,7 @@ function meetingsDetailHTML() {
       <div class="dt-title-row">
         <h2>${esc(m.title)}</h2>
         <div class="dt-actions">
+          ${meetingActive(m) ? '<button type="button" class="btn btn-accent" data-action="end-meeting">End meeting</button>' : ""}
           <button type="button" class="btn" data-action="edit-meeting">Edit</button>
           <button type="button" class="btn btn-danger" data-action="delete-meeting">Delete</button>
         </div>
@@ -753,7 +804,31 @@ function meetingsDetailHTML() {
     </div>
     <div class="tab-body">
       ${m.topics.length ? `<div class="progress"><div class="progress-fill" style="width:${pct}%"></div></div>` : ""}
+      ${docsHTML(m)}
       ${topicsHTML(m)}
+    </div>`;
+}
+
+function docHost(url) {
+  try { return new URL(url).hostname; } catch { return url; }
+}
+
+function docsHTML(m) {
+  const rows = m.docs.map(d => `
+    <div class="doc-row">
+      <a class="doc-link" href="${esc(d.url)}" target="_blank" rel="noopener noreferrer" title="${esc(d.url)}">${esc(d.title)} ↗</a>
+      <span class="doc-host">${esc(docHost(d.url))}</span>
+      <button type="button" class="icon-btn" data-action="delete-doc" data-id="${d.id}" title="Remove document">✕</button>
+    </div>`).join("");
+  return `
+    <div class="docs-block">
+      <div class="docs-title">Documents</div>
+      ${rows}
+      <form class="add-form doc-add" data-form="add-doc">
+        <input name="title" placeholder="Label (optional)" aria-label="Document label" maxlength="120">
+        <input name="url" placeholder="Link a document: Google Doc, PDF, any URL" aria-label="Document URL">
+        <button type="submit" class="btn">Add doc</button>
+      </form>
     </div>`;
 }
 
@@ -1017,6 +1092,7 @@ function meetingModal(m) {
       </div>
       <p class="dialog-hint">Times are stored as set and always shown converted to your zone (${esc(localZone())}).</p>
       ${recurrenceFieldsHtml("mt", editing ? m.recurrence : null, editing ? m.duration : 0)}
+      <p class="dialog-hint">Duration optional: leave it empty and the meeting goes <strong>Active</strong> on its own when the start time arrives, staying live until you press End meeting.</p>
       <div class="field">
         <label for="mt-topics">Topics (one per line)</label>
         <textarea id="mt-topics" name="topics" rows="4"
@@ -1303,6 +1379,21 @@ const clickActions = {
   "edit-meeting"() {
     const m = mtById(state.selectedMeeting);
     if (m) meetingModal(m);
+  },
+  "end-meeting"() {
+    const m = mtById(state.selectedMeeting);
+    if (!m) return;
+    const w = activeWindow(m) || { date: m.date };
+    m.manualEndedDates = [...new Set([...(m.manualEndedDates || []), w.date])];
+    save();
+    render();
+  },
+  "delete-doc"(el) {
+    const m = mtById(state.selectedMeeting);
+    if (!m) return;
+    m.docs = m.docs.filter(d => d.id !== el.dataset.id);
+    save();
+    render();
   },
   "open-trash"() { openTrash(); },
   "restore-trash"(el) { restoreTrash(Number(el.dataset.i)); },
@@ -1694,6 +1785,17 @@ const formHandlers = {
     closeModal();
     render();
   },
+  "add-doc"(form) {
+    const m = mtById(state.selectedMeeting);
+    if (!m) return;
+    const fd = new FormData(form);
+    const doc = normalizeDoc({ title: String(fd.get("title") || ""), url: String(fd.get("url") || "") });
+    if (!doc) { form.querySelector('[name="url"]').focus(); return; }
+    m.docs.push(doc);
+    ui.refocus = '[data-form="add-doc"] input[name="url"]';
+    save();
+    render();
+  },
   "add-topic"(form) {
     const m = mtById(state.selectedMeeting);
     const text = new FormData(form).get("text").toString().trim();
@@ -1840,7 +1942,7 @@ function autoArchive() {
     if (pt.status !== "archived" && eventEnded(pt)) { pt.status = "archived"; changed = true; }
   }
   for (const m of state.meetings) {
-    const want = eventEnded(m) ? "archived" : "scheduled";
+    const want = meetingClosed(m) ? "archived" : "scheduled";
     if ((m.status || "scheduled") !== want) { m.status = want; changed = true; }
   }
   if (!changed) return false;
