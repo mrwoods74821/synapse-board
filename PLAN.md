@@ -18,7 +18,8 @@ The board's core feature set (playtests, issues, suggestions, labels, export/imp
 | 5 | Recurring events | Optional repeat rules (daily/weekly/monthly, every N, until date) and per-session durations on playtests and meetings; occurrences shown in detail views, next occurrence drives sidebars/hints | A biweekly meeting set in EST lists converted local occurrences until its end date; finished series read "Ended"; old records unaffected |
 | 6 | Auto-archive | Ended playtests move to Archived and ended meetings move to Past marked "Ended" (last occurrence plus duration; infinite series never end); meetings reopened by moving to a future date | Boot and 60-second sweep verified in the browser: yesterday and past-time records archive, today no-time records stay open, reopening works, statuses persist |
 | 7 | Suggestion labels | Separate label sets for issues and suggestions (`suggestionCategories` with idea defaults); add/rename/delete and both pick lists are type-scoped; legacy label names survive | Browser checks pass for defaults, per-view adds, rename reassigning only its own type, same-name labels in both sets, and legacy names kept in selects |
-| 8 | Next feature | To be set by Elijah | TBD |
+| 8 | Trash bin | Deleting playtests, meetings, reports, and suggestions files them in `state.trash` (Trash dialog with Restore / Delete now / Empty trash); entries permanently delete 3 hours after removal, swept at boot and every 60 s; restoring a playtest restores its linked reports | Browser checks pass: 4-kind delete round-trip, restore cascade, purge-now, expired entry removed at boot, deletion persists across reload, sidebar count and dialog render verified |
+| 9 | Next feature | To be set by Elijah | TBD |
 
 ## 3. Next tasks
 
@@ -34,8 +35,10 @@ The board's core feature set (playtests, issues, suggestions, labels, export/imp
   - **Acceptance**: boot and 60-second sweep archive records whose last occurrence plus duration passed (day resolution when date-only, infinite series never), meetings gain a recomputed `status` so future-dated edits reopen them; statuses persist across reload; verified in the browser 2026-12-09
 - [x] Give suggestions their own label set (milestone 7)
   - **Acceptance**: per-view adds, renames, deletes, and pick lists touch only their own list; same-name labels in both sets behave independently; legacy suggestion label names remain selectable; verified in the browser 2026-12-09
-- [ ] Get Elijah's next board feature and write it into this file as milestone 8 tasks (milestone 8)
-  - **Acceptance**: milestone 8 rows carry observable Done-when criteria
+- [x] Hold deleted records in a 3-hour trash bin (milestone 8)
+  - **Acceptance**: deletes of all four record kinds land in trash; restore returns records intact (playtest restore includes linked reports); expired entries purge at boot and on the minute sweep; verified in the browser 2026-12-09
+- [ ] Get Elijah's next board feature and write it into this file as milestone 9 tasks (milestone 9)
+  - **Acceptance**: milestone 9 rows carry observable Done-when criteria
 
 ## 4. Decisions
 

@@ -18,7 +18,8 @@ Data model v2: playtests hold checklists only. Issues and suggestions are top-le
 
 | Module | Lives in | What it does |
 |---|---|---|
-| Store and schema | `assets/app.js` top section: `STORE_KEY`, `OLD_KEY`, `normalizeV2`, `normalizePlaytest`, `normalizeIssue`, `normalizeMeeting`, `normalizeTopic`, `normalizePoint`, `normalizeCategories`, `migrateFromV1`, `loadState`, `save` | Load, migrate, normalize, and persist the whole board state |
+| Store and schema | `assets/app.js` top section: `STORE_KEY`, `OLD_KEY`, `normalizeV2`, `normalizePlaytest`, `normalizeIssue`, `normalizeMeeting`, `normalizeTopic`, `normalizePoint`, `normalizeCategories`, `normalizeTrashEntry`, `migrateFromV1`, `loadState`, `save` | Load, migrate, normalize, and persist the whole board state |
+| Trash bin | `assets/app.js`: `moveToTrash`, `restoreTrash`, `purgeExpired`, `trashDialogHTML`, `openTrash` (constants `TRASH_TTL`, `TRASH_KINDS` sit with the top constants because normalization runs at load time) | Deleted records rest 3 hours in `state.trash`, restorable, then purged on the 60-second sweep or at boot |
 | Rendering | `assets/app.js`: `render`, `renderSidebar`, `renderDetail`, the `*HTML` builders (`playtestsSidebarHTML`, `issuesSidebarHTML`, `playtestDetailHTML`, `issueCardHTML`, `checklistHTML`) | Rebuild sidebar and detail panes from state as HTML strings |
 | Modals | `assets/app.js`: `openDialog`, `closeModal`, `playtestModal`, `issueModal`, `renameCategoryModal`, `meetingModal` | Create/edit dialogs including file attachments via `fileToImage` |
 | Meetings view | `assets/app.js`: `normalizeMeeting`, `normalizeTopic`, `normalizePoint`, `meetingHint`, `meetingsSidebarHTML`, `meetingsDetailHTML`, `topicsHTML` | Meeting planner: topics with talking points, discussed/done checkboxes, inline rename, drag-reorder, progress bar |

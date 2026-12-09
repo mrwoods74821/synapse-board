@@ -8,6 +8,11 @@
 const STORE_KEY = "synapse.…s.v2";
 const OLD_KEY = "synapse.…s.v1";
 const GENERAL = "general";
+
+/* Deleted records rest in trash this long before permanent removal.
+   Defined up here because state normalization runs at load time (TDZ). */
+const TRASH_TTL = 3 * 60 * 60 * 1000;   // 3 hours
+const TRASH_KINDS = { playtest: "Playtest", meeting: "Meeting", issue: "Report" };
 const SEVERITIES = ["low", "medium", "high", "blocker"];
 const SEV_RANK = { low: 0, medium: 1, high: 2, blocker: 3 };
 const DEFAULT_CATEGORIES = [
@@ -115,6 +120,7 @@ function normalizeV2(data) {
     meetings: (data.meetings || []).map(normalizeMeeting),
     categories: normalizeCategories(data.categories),
     suggestionCategories: normalizeCategories(data.suggestionCategories, DEFAULT_SUGGESTION_CATEGORIES),
+    trash: (Array.isArray(data.trash) ? data.trash : []).map(normalizeTrashEntry).filter(Boolean),
   };
 }
 
@@ -457,10 +463,12 @@ function recurringBadge(rec) {
 /* ---------- Sidebar ---------- */
 
 function sideFootHTML() {
+  const trashButton = `<button id="trash-btn" class="btn btn-ghost" type="button" data-action="open-trash">Trash (${state.trash.length})</button>`;
   return `
   <div class="side-foot">
     <button id="export-btn" class="btn btn-ghost" type="button" data-action="export">Export JSON</button>
     <button id="import-btn" class="btn btn-ghost" type="button" data-action="import">Import JSON</button>
+    ${trashButton}
     <input id="import-file" type="file" accept="application/json,.json" hidden>
   </div>`;
 }
@@ -1239,7 +1247,9 @@ const clickActions = {
     const pt = selected();
     if (!pt) return;
     const n = issuesOf(pt.id).length;
-    if (!confirm(`Delete "${pt.name}"?${n ? ` Its ${n} issue report(s) go with it.` : ""}`)) return;
+    if (!confirm(`Move "${pt.name}" to trash?${n ? ` Its ${n} issue report(s) go with it.` : ""} Restorable for 3 hours.`)) return;
+    issuesOf(pt.id).forEach(i => moveToTrash("issue", i));
+    moveToTrash("playtest", pt);
     state.playtests = state.playtests.filter(p => p.id !== pt.id);
     state.issues = state.issues.filter(i => i.sourceId !== pt.id);
     state.selected = state.playtests.length ? state.playtests[0].id : null;
@@ -1262,10 +1272,28 @@ const clickActions = {
     const m = mtById(state.selectedMeeting);
     if (m) meetingModal(m);
   },
+  "open-trash"() { openTrash(); },
+  "restore-trash"(el) { restoreTrash(Number(el.dataset.i)); },
+  "purge-trash"(el) {
+    if (!confirm("Permanently delete this item now?")) return;
+    state.trash.splice(Number(el.dataset.i), 1);
+    save();
+    render();
+    openTrash();
+  },
+  "empty-trash"() {
+    if (!state.trash.length) return;
+    if (!confirm(`Permanently delete all ${state.trash.length} trash item(s)?`)) return;
+    state.trash = [];
+    save();
+    render();
+    openTrash();
+  },
   "delete-meeting"() {
     const m = mtById(state.selectedMeeting);
     if (!m) return;
-    if (!confirm(`Delete meeting "${m.title}"?`)) return;
+    if (!confirm(`Move meeting "${m.title}" to trash? Restorable for 3 hours.`)) return;
+    moveToTrash("meeting", m);
     state.meetings = state.meetings.filter(x => x.id !== m.id);
     state.selectedMeeting = state.meetings.length ? state.meetings[0].id : null;
     ui.expandedTopics.clear();
@@ -1356,6 +1384,9 @@ const clickActions = {
     render();
   },
   "delete-issue"(el) {
+    const issue = state.issues.find(i => i.id === el.dataset.id);
+    if (!issue) return;
+    moveToTrash("issue", issue);
     state.issues = state.issues.filter(i => i.id !== el.dataset.id);
     save();
     render();
@@ -1786,6 +1817,87 @@ function autoArchive() {
   return true;
 }
 
+/* ---------- Trash ----------
+   Entries keep the original record so Restore re-inserts it unchanged;
+   TRASH_TTL and TRASH_KINDS live with the top constants (TDZ). */
+
+function normalizeTrashEntry(t) {
+  if (!t || !TRASH_KINDS[t.kind] || !t.record) return null;
+  const rec = t.kind === "playtest" ? normalizePlaytest(t.record)
+    : t.kind === "meeting" ? normalizeMeeting(t.record)
+    : normalizeIssue(t.record);
+  const deletedAt = Number.isFinite(t.deletedAt) ? t.deletedAt : Date.now();
+  return { kind: t.kind, record: rec, deletedAt };
+}
+
+function moveToTrash(kind, record) {
+  state.trash.push({ kind, record, deletedAt: Date.now() });
+}
+
+function trashLeft(ms) {
+  const m = Math.max(0, Math.round(ms / 60000));
+  return m >= 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m}m`;
+}
+
+function trashDialogHTML() {
+  if (!state.trash.length) {
+    return `<h3>Trash</h3>
+      <p class="dialog-hint">Trash is empty. Deleted playtests, meetings, reports, and suggestions rest here for 3 hours before being permanently removed.</p>
+      <div class="dialog-actions"><button type="button" class="btn" data-action="close-modal">Close</button></div>`;
+  }
+  const rows = state.trash.map((t, i) => `
+    <div class="trash-row">
+      <div class="trash-info">
+        <span class="trash-name">${esc(TRASH_KINDS[t.kind])}${t.kind === "issue" && t.record.type === "suggestion" ? " (suggestion)" : ""}: ${esc(t.record.name || t.record.title || "Untitled")}</span>
+        <span class="trash-meta">Gone in ${trashLeft(t.deletedAt + TRASH_TTL - Date.now())}</span>
+      </div>
+      <div class="trash-btns">
+        <button type="button" class="btn" data-action="restore-trash" data-i="${i}">Restore</button>
+        <button type="button" class="btn btn-danger" data-action="purge-trash" data-i="${i}">Delete now</button>
+      </div>
+    </div>`).join("");
+  return `
+    <h3>Trash (${state.trash.length})</h3>
+    ${rows}
+    <p class="dialog-hint">Items are permanently deleted 3 hours after removal.</p>
+    <div class="dialog-actions">
+      <button type="button" class="btn btn-ghost" data-action="empty-trash">Empty trash</button>
+      <button type="button" class="btn" data-action="close-modal">Close</button>
+    </div>`;
+}
+
+function openTrash() { openDialog(trashDialogHTML()); }
+
+function restoreTrash(i) {
+  const entry = state.trash[i];
+  if (!entry) return;
+  state.trash.splice(i, 1);
+  if (entry.kind === "playtest") {
+    state.playtests.push(normalizePlaytest(entry.record));
+    state.selected = entry.record.id;
+    // reports deleted with the playtest come back together with it
+    state.trash
+      .filter(t => t.kind === "issue" && t.record.sourceId === entry.record.id)
+      .slice()
+      .forEach(t => { state.issues.push(normalizeIssue(t.record)); state.trash.splice(state.trash.indexOf(t), 1); });
+  } else if (entry.kind === "meeting") {
+    state.meetings.push(normalizeMeeting(entry.record));
+    state.selectedMeeting = entry.record.id;
+  } else {
+    state.issues.push(normalizeIssue(entry.record));
+  }
+  save();
+  render();
+  openTrash();
+}
+
+function purgeExpired() {
+  const cutoff = Date.now() - TRASH_TTL;
+  const before = state.trash.length;
+  state.trash = state.trash.filter(t => t.deletedAt > cutoff);
+  if (state.trash.length !== before) { save(); render(); }
+}
+
 /* ---------- Boot ---------- */
 
 if (state.playtests.length) state.selected = state.playtests[0].id;
@@ -1794,5 +1906,6 @@ if (state.meetings.length) {
   state.selectedMeeting = (byDate.find(m => m.date >= todayISO()) || byDate[0]).id;
 }
 autoArchive();
+purgeExpired();
 render();
-setInterval(autoArchive, 60000);
+setInterval(() => { autoArchive(); purgeExpired(); }, 60000);

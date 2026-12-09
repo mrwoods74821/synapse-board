@@ -8,6 +8,7 @@ A personal Project Synapse Planner for coordinating meetings, playtests, issues,
 - Suggestions: a dedicated inbox for ideas, filed the same way.
 - Auto-archive: once a playtest's or meeting's last occurrence (plus duration) has passed, the playtest moves to Archived and the meeting moves to Past marked "Ended". Moving a meeting back to a future date reopens it; playtests reopen via their status control.
 - Colored labels: name your own labels and pick their colors; issues and suggestions keep separate label sets (suggestions start with idea-friendly defaults), and the board ships fixed severity colors.
+- Trash bin: deleting a playtest, meeting, report, or suggestion moves it to the Trash (sidebar button) instead of losing it. Restore or purge any time; items are permanently deleted 3 hours after removal. Restoring a playtest brings back the reports deleted with it.
 - Export/import JSON backups. The browser keeps all data locally.
 
 Status: active, single-user, local-only.

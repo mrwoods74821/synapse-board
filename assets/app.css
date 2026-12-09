@@ -1097,3 +1097,38 @@ select option {
     min-height: 480px;
   }
 }
+
+/* Trash dialog */
+.trash-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.trash-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.trash-name {
+  font-size: 13px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.trash-meta {
+  font-size: 11px;
+  color: var(--text-dim);
+}
+
+.trash-btns {
+  display: flex;
+  gap: 6px;
+  flex: none;
+}
