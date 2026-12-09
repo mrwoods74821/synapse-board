@@ -73,7 +73,7 @@ function normalizeIssue(iss) {
     status: iss.status === "resolved" ? "resolved" : "open",
     notes: String(iss.notes || ""),
     consoleLog: String(iss.consoleLog || ""),
-    images: Array.isArray(iss.images) ? iss.images.filter(x => x && x.dataUrl) : [],
+    images: Array.isArray(iss.images) ? iss.images.filter(x => x && (x.dataUrl || x.url)) : [],
     type: String(iss.type) === "suggestion" ? "suggestion" : "bug",
     created: iss.created || Date.now(),
   };
@@ -121,6 +121,10 @@ function normalizeRecording(r) {
     size: Number(r.size) || 0,
     addedAt: Number(r.addedAt) || Date.now(),
     meetingId: String(r.meetingId || ""),
+    // Transcript text is shared to every visitor; the audio/video bytes stay
+    // only in the uploader's IndexedDB. A malformed/absent transcript is
+    // dropped, not coerced, so junk never enters the committed board.
+    transcript: r.transcript && Array.isArray(r.transcript.sections) ? r.transcript : undefined,
   };
 }
 
@@ -145,14 +149,15 @@ function normalizeMeeting(m) {
 }
 
 function normalizeV2(data) {
+  const arr = v => (Array.isArray(v) ? v : []);
   return {
     version: 2,
-    playtests: (data.playtests || []).map(normalizePlaytest),
-    issues: (data.issues || []).map(normalizeIssue),
-    meetings: (data.meetings || []).map(normalizeMeeting),
+    playtests: arr(data.playtests).map(normalizePlaytest),
+    issues: arr(data.issues).map(normalizeIssue),
+    meetings: arr(data.meetings).map(normalizeMeeting),
     categories: normalizeCategories(data.categories),
     suggestionCategories: normalizeCategories(data.suggestionCategories, DEFAULT_SUGGESTION_CATEGORIES),
-    trash: (Array.isArray(data.trash) ? data.trash : []).map(normalizeTrashEntry).filter(Boolean),
+    trash: arr(data.trash).map(normalizeTrashEntry).filter(Boolean),
   };
 }
 
@@ -216,6 +221,207 @@ const ui = {
   rec: {},        // recording id -> {url, transcript, error, busy, detail, missing}
 };
 
+/* ---------- Shared board (GitHub repo) ----------
+   The board's shared home is one committed file, data/board.json, plus
+   committed images under data/img/ (see assets/remote.js). Every visitor
+   reads the same committed board. Only someone holding a repo write token
+   can commit; everyone else is read-only.
+
+   app.js keeps editing the in-memory `state` exactly as before. `save()`
+   still caches to localStorage (so the app opens instantly, even offline),
+   and for an editor additionally queues a debounced commit back to GitHub.
+   load()/commit() carry the git blob sha; if another editor committed first
+   GitHub answers 409 and we surface a Reload prompt instead of clobbering.
+   Read-only is enforced in two places so it holds even if one is bypassed:
+   applyEditAffordances() disables mutating controls, and the central click /
+   change / submit / drag handlers block anything that is not purely viewing.
+   The real gatekeeper is GitHub: a commit without a write token is rejected
+   server-side, so a viewer cannot change the board no matter what they do
+   locally — their edits never leave their own browser. */
+
+const SAFE_ACTIONS = new Set([
+  "view", "view-issues", "select", "select-meeting", "filter", "clear-filters",
+  "expand-issue", "expand-topic", "lightbox", "close-modal", "download-docx",
+  "seek-recording", "open-trash", "open-transcribe-settings", "export",
+  "connect", "disconnect", "publish", "sync-now", "reload-shared",
+]);
+const SUBMIT_ALLOWED = new Set(["transcribe-settings", "connect-token"]);
+
+const sync = { state: "loading", time: 0, error: "", conflict: false };
+let remoteSha = null;
+let commitTimer = null;
+let commitInFlight = false;
+let commitAgain = false;
+
+function cacheLocal() {
+  try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); } catch (_) {}
+}
+
+/* Point the whole board at the shared copy and re-select sane items. */
+function resetSelection() {
+  state.selected = state.playtests.length ? state.playtests[0].id : null;
+  if (state.meetings.length) {
+    const byDate = state.meetings.slice()
+      .sort((a, b) => a.date.localeCompare(b.date) || a.created - b.created);
+    state.selectedMeeting = (byDate.find(m => m.date >= todayISO()) || byDate[0]).id;
+  } else {
+    state.selectedMeeting = null;
+  }
+}
+
+function applyRemote(data, sha) {
+  const n = normalizeV2(data);
+  state.playtests = n.playtests;
+  state.issues = n.issues;
+  state.meetings = n.meetings;
+  state.categories = n.categories;
+  state.suggestionCategories = n.suggestionCategories;
+  state.trash = n.trash;
+  if (n.version) state.version = n.version;
+  remoteSha = sha;
+  cacheLocal();
+  resetSelection();
+  sync.state = "synced"; sync.time = Date.now(); sync.error = ""; sync.conflict = false;
+}
+
+async function startShared() {
+  sync.state = "loading";
+  render();
+  try {
+    const r = await SynapseRemote.load();
+    if (r.missing) sync.state = "empty";
+    else applyRemote(r.data, r.sha);
+  } catch (e) {
+    sync.state = "error"; sync.error = String(e && e.message || e);
+  }
+  render();
+}
+
+function scheduleCommit() {
+  if (!SynapseRemote.canEdit()) return;   // read-only: cache only, never push
+  sync.state = "unsaved";
+  if (commitTimer) clearTimeout(commitTimer);
+  commitTimer = setTimeout(doCommit, 1200);
+}
+
+async function doCommit() {
+  if (commitInFlight) { commitAgain = true; return; }
+  commitInFlight = true;
+  try {
+    const newSha = await SynapseRemote.commit(state, remoteSha);
+    remoteSha = newSha;
+    sync.state = "synced"; sync.time = Date.now(); sync.error = ""; sync.conflict = false;
+  } catch (e) {
+    if (e && e.conflict) { sync.state = "conflict"; sync.conflict = true; }
+    else { sync.state = "error"; sync.error = String(e && e.message || e); }
+  } finally {
+    commitInFlight = false;
+    if (commitAgain) { commitAgain = false; doCommit(); }
+    else render();
+  }
+}
+
+async function publishBoard() {
+  sync.state = "unsaved";
+  render();
+  try {
+    const newSha = await SynapseRemote.commit(state, null, "Publish SynapseBoard");
+    remoteSha = newSha;
+    sync.state = "synced"; sync.time = Date.now(); sync.error = ""; sync.conflict = false;
+  } catch (e) {
+    sync.state = "error"; sync.error = String(e && e.message || e);
+  }
+  render();
+}
+
+function relTime(ts) {
+  if (!ts) return "";
+  const s = Math.max(0, Math.round((Date.now() - ts) / 1000));
+  if (s < 8) return "just now";
+  if (s < 60) return s + "s ago";
+  if (s < 3600) return Math.round(s / 60) + "m ago";
+  return fmtDate(ts, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+}
+
+function shortErr(msg) {
+  const m = String(msg || "");
+  return m.length > 70 ? m.slice(0, 67) + "…" : m;
+}
+
+function syncStatusText() {
+  if (!SynapseRemote.canEdit()) {
+    if (sync.state === "error") return "Not connected — read-only";
+    if (sync.state === "empty") return "Read-only · no shared board yet";
+    return "Read-only · shared board";
+  }
+  switch (sync.state) {
+    case "unsaved": return "Saving to GitHub…";
+    case "synced": return "Saved to GitHub · " + relTime(sync.time);
+    case "conflict": return "Someone else edited the board";
+    case "error": return "Save failed: " + shortErr(sync.error);
+    case "empty": return "Shared board is empty — publish yours";
+    default: return "Connecting to shared board…";
+  }
+}
+
+function connectDialogHTML() {
+  const path = SynapseRemote.OWNER + "/" + SynapseRemote.REPO;
+  return `
+    <h3>Connect to edit</h3>
+    <p class="dialog-hint">Paste a GitHub <b>fine-grained Personal Access Token</b> scoped to
+      <b>${path}</b> with <b>Contents: Read and write</b>. Only people whose GitHub account can edit
+      this repo can create such a token, so this is what limits the board to repo editors.</p>
+    <p class="dialog-hint">Create one at GitHub → Settings → Developer settings → Fine-grained
+      personal access tokens → scope it to ${path}, permission Contents: Read &amp; write.
+      The token is kept only in this browser and is not part of Export JSON.</p>
+    <form class="edit-form" data-form="connect-token">
+      <label>Access token
+        <input name="token" type="password" placeholder="github_pat_…" autocomplete="off" spellcheck="false" required>
+      </label>
+      <div class="dialog-actions">
+        <button type="button" class="btn" data-action="close-modal">Cancel</button>
+        <button type="submit" class="btn">Connect</button>
+      </div>
+    </form>`;
+}
+
+/* Read-only: grey out / disable every control that could change the board.
+   Scoped to #board so dialog inputs (Connect, Transcription) stay usable. */
+function applyEditAffordances() {
+  const board = document.getElementById("board");
+  if (!board) return;
+  const editable = SynapseRemote.canEdit();
+  document.body.classList.toggle("readonly", !editable);
+  board.querySelectorAll("[data-action]").forEach(el => {
+    const keep = editable || SAFE_ACTIONS.has(el.dataset.action);
+    if (keep) el.removeAttribute("disabled"); else el.setAttribute("disabled", "");
+  });
+  board.querySelectorAll("form").forEach(f => {
+    f.querySelectorAll("input, select, textarea, button").forEach(c => {
+      if (editable) c.removeAttribute("disabled"); else c.setAttribute("disabled", "");
+    });
+  });
+  board.querySelectorAll("[data-edit-item], [data-edit-topic], [data-edit-point]").forEach(i => {
+    if (editable) i.removeAttribute("readonly"); else i.setAttribute("readonly", "");
+  });
+  board.querySelectorAll(".dropzone").forEach(dz => { dz.style.display = editable ? "" : "none"; });
+}
+
+let toastTimer = null;
+function toast(msg) {
+  let t = document.getElementById("toast");
+  if (!t) {
+    t = document.createElement("div");
+    t.id = "toast"; t.className = "toast"; t.setAttribute("role", "status");
+    document.body.appendChild(t);
+  }
+  t.textContent = msg;
+  t.classList.add("show");
+  if (toastTimer) clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.remove("show"), 2800);
+}
+function toastReadOnly() { toast("Read-only — click “Connect to edit” to change the board."); }
+
 function save() {
   try {
     localStorage.setItem(STORE_KEY, JSON.stringify(state));
@@ -223,6 +429,7 @@ function save() {
     alert("Could not save. Browser storage may be full. Use Export JSON to back up.");
   }
   pushToNotifier();
+  scheduleCommit();
 }
 
 /* ---------- Desktop Notifier bridge ----------
@@ -573,8 +780,24 @@ function recurringBadge(rec) {
 
 function sideFootHTML() {
   const trashButton = `<button id="trash-btn" class="btn btn-ghost" type="button" data-action="open-trash">Trash (${state.trash.length})</button>`;
+  const editable = SynapseRemote.canEdit();
+  let editBtns;
+  if (!editable) {
+    editBtns = `<button id="connect-btn" class="btn btn-ghost" type="button" data-action="connect">Connect to edit</button>`;
+  } else if (sync.state === "empty") {
+    editBtns = `<button id="publish-btn" class="btn btn-ghost" type="button" data-action="publish">Publish my board</button>
+    <button id="signout-btn" class="btn btn-ghost" type="button" data-action="disconnect">Sign out</button>`;
+  } else if (sync.conflict) {
+    editBtns = `<button id="reload-btn" class="btn btn-ghost" type="button" data-action="reload-shared">Reload shared board</button>
+    <button id="signout-btn" class="btn btn-ghost" type="button" data-action="disconnect">Sign out</button>`;
+  } else {
+    editBtns = `<button id="sync-btn" class="btn btn-ghost" type="button" data-action="sync-now">Sync now</button>
+    <button id="signout-btn" class="btn btn-ghost" type="button" data-action="disconnect">Sign out</button>`;
+  }
   return `
   <div class="side-foot">
+    <div class="sync-line sync-${esc(sync.state)}" title="${esc(syncStatusText())}">${esc(syncStatusText())}</div>
+    ${editBtns}
     <button id="export-btn" class="btn btn-ghost" type="button" data-action="export">Export JSON</button>
     <button id="import-btn" class="btn btn-ghost" type="button" data-action="import">Import JSON</button>
     <button id="transcribe-btn" class="btn btn-ghost" type="button" data-action="open-transcribe-settings">Transcription</button>
@@ -951,7 +1174,7 @@ const REC_AUTO_TRANSCRIBE = 500 * 1048576;
 function recStatusHTML(rec) {
   const st = ui.rec[rec.id] || {};
   if (st.busy) return `<span class="rec-status rec-busy">${esc(st.detail || "Working…")}</span>`;
-  if (st.missing) return '<span class="rec-status rec-bad">Media lost (browser storage was cleared on this device)</span>';
+  if (st.missing) return '<span class="rec-status rec-bad">Audio/video is stored only on the device that recorded it</span>';
   if (st.transcript) return `<span class="rec-status rec-good">Transcript: ${st.transcript.sections.length} section${st.transcript.sections.length === 1 ? "" : "s"}</span>`;
   if (st.error) return `<span class="rec-status rec-bad">${esc(st.error)}</span>`;
   return '<span class="rec-status">No transcript yet</span>';
@@ -1044,13 +1267,14 @@ function ensureRecordingStates() {
     st.loaded = true;
     pending++;
     SynapseMedia.get(rec.id).then(row => {
-      if (!row) { st.missing = true; }
-      else {
-        st.missing = false;
-        st.transcript = row.transcript || null;
+      st.missing = !row;
+      if (row) {
         st.error = row.error || "";
         if (row.blob && !st.url) st.url = URL.createObjectURL(row.blob);
       }
+      // Prefer this device's transcript, else the shared one committed in the
+      // board so a visitor who has no local media still reads the text.
+      st.transcript = (row && row.transcript) || rec.transcript || null;
       render();
     }).catch(() => { st.error = "Browser storage unavailable"; render(); });
   }
@@ -1084,6 +1308,8 @@ async function transcribeById(id) {
     });
     await SynapseMedia.setTranscript(rec.id, t);
     st.transcript = t;
+    rec.transcript = t;   // share the transcript text via the committed board
+    save();               // editors: commit so everyone sees it; viewers never reach here
     st.error = "";
   } catch (e) {
     st.error = String((e && e.message) || e).slice(0, 220);
@@ -1207,8 +1433,8 @@ function issuesDetailHTML(kind) {
 function issueCardHTML(issue) {
   const open = !ui.collapsedIssues.has(issue.id);
   const thumbs = issue.images.map(img =>
-    `<img class="thumb" src="${img.dataUrl}" alt="${esc(img.name || "issue image")}"
-          data-action="lightbox" data-src="${img.dataUrl}">`).join("");
+    `<img class="thumb" src="${esc(imgSrc(img))}" alt="${esc(img.name || "issue image")}"
+          data-action="lightbox" data-src="${esc(imgSrc(img))}">`).join("");
   const cardCats = labelListFor(issue.type).slice();
   if (issue.category && !cardCats.some(c => c.name === issue.category)) cardCats.push({ name: issue.category });
   const catOpts = ["", ...cardCats.map(c => c.name)].map(c =>
@@ -1246,6 +1472,7 @@ function render() {
   renderSidebar();
   renderDetail();
   ensureRecordingStates();
+  applyEditAffordances();
 }
 
 /* ---------- Modals ---------- */
@@ -1522,7 +1749,7 @@ function issueModal(defaultSource, editIssue) {
   function drawPreviews() {
     document.getElementById("img-previews").innerHTML = pending.map((p, i) => `
       <div class="preview-wrap">
-        <img src="${p.dataUrl}" alt="${esc(p.name)}">
+        <img src="${esc(imgSrc(p))}" alt="${esc(p.name)}">
         <button type="button" class="preview-x" data-preview-x="${i}" aria-label="Remove image">×</button>
       </div>`).join("");
   }
@@ -1560,7 +1787,7 @@ function issueModal(defaultSource, editIssue) {
     if (btn) { pending.splice(Number(btn.dataset.previewX), 1); drawPreviews(); }
   });
 
-  modalRoot.querySelector('[data-form="issue"]').addEventListener("submit", e => {
+  modalRoot.querySelector('[data-form="issue"]').addEventListener("submit", async e => {
     e.preventDefault();
     const fd = new FormData(e.target);
     const title = String(fd.get("title")).trim();
@@ -1575,7 +1802,7 @@ function issueModal(defaultSource, editIssue) {
       consoleLog: fd.get("consoleLog") == null
         ? (editing ? editIssue.consoleLog : "")     // suggestions have no console field; keep existing text
         : String(fd.get("consoleLog")).replace(/\s+$/, ""),
-      images: pending.slice(),
+      images: await commitImages(pending.slice()),
     };
     if (editing) {
       Object.assign(editIssue, fields);
@@ -1612,6 +1839,38 @@ function fileToImage(file) {
     };
     reader.readAsDataURL(file);
   });
+}
+
+/* Images render from a committed repo file (img.url) or, for anything still
+   embedded, the inline data URL. Keeps viewers working during migration. */
+function imgSrc(img) { return (img && (img.url || img.dataUrl)) || ""; }
+
+/* Turn freshly-pasted screenshots (data: URLs) into committed files under
+   data/img/ so the shared board file stays small and every visitor sees the
+   same images. Already-committed images ({url}) pass straight through. If an
+   upload fails the data URL is kept embedded rather than dropped, so a poor
+   connection never loses a screenshot. */
+const IMAGE_EXT = { "image/jpeg": "jpg", "image/jpg": "jpg", "image/png": "png",
+  "image/webp": "webp", "image/gif": "gif" };
+
+async function commitImages(images) {
+  const out = [];
+  for (const img of images) {
+    if (!img) continue;
+    if (img.url || !img.dataUrl) { out.push(img); continue; }
+    const m = /^data:(image\/[a-z0-9.+-]+);base64,([A-Za-z0-9+/=]+)$/i.exec(img.dataUrl);
+    if (!m) { out.push(img); continue; }
+    const ext = IMAGE_EXT[m[1].toLowerCase()] || "jpg";
+    const name = uid() + "." + ext;
+    try {
+      const r = await SynapseRemote.uploadImage(name, m[2]);
+      out.push({ name: img.name || name, url: r.url });
+    } catch (e) {
+      toast("Couldn't upload " + (img.name || "image") + " — kept it in this browser only.");
+      out.push(img);
+    }
+  }
+  return out;
 }
 
 /* ---------- Events ---------- */
@@ -1812,12 +2071,19 @@ const clickActions = {
   "close-modal"() { closeModal(); },
   "export"() { doExport(); },
   "import"() { document.getElementById("import-file").click(); },
+  "connect"() { openDialog(connectDialogHTML()); },
+  "disconnect"() { SynapseRemote.setToken(""); startShared(); },
+  "publish"() { publishBoard(); },
+  "sync-now"() { doCommit(); },
+  "reload-shared"() { location.reload(); },
 };
 
 document.body.addEventListener("click", e => {
   const el = e.target.closest("[data-action]");
   if (!el) return;
-  const fn = clickActions[el.dataset.action];
+  const action = el.dataset.action;
+  if (!SynapseRemote.canEdit() && !SAFE_ACTIONS.has(action)) { toastReadOnly(); return; }
+  const fn = clickActions[action];
   if (fn) fn(el, e);
 });
 
@@ -1834,6 +2100,7 @@ function clearDragMarks() {
 document.body.addEventListener("dragstart", e => {
   const el = e.target.closest("[data-drag-cat]");
   if (!el) return;
+  if (!SynapseRemote.canEdit()) { e.preventDefault(); return; }
   dragCat = el.dataset.dragCat;
   e.dataTransfer.effectAllowed = "move";
   e.dataTransfer.setData("text/plain", dragCat);
@@ -2002,6 +2269,7 @@ function toggleDone(target, selector, lookup) {
 }
 
 document.body.addEventListener("change", e => {
+  if (!SynapseRemote.canEdit()) return;   // read-only: no inline label/source/toggle edits
   const target = e.target;
   if (target.id === "import-file" && target.files[0]) { handleImportFile(target); return; }
   if (toggleDone(target, '[data-action="toggle-item"]',
@@ -2023,6 +2291,13 @@ document.body.addEventListener("change", e => {
 /* Forms: checklist add, label add/rename, meeting create/edit, topic and
    talking-point add, playtest create/edit. One handler per data-form value. */
 const formHandlers = {
+  "connect-token"(form) {
+    const t = new FormData(form).get("token").toString().trim();
+    if (!t) return;
+    SynapseRemote.setToken(t);
+    closeModal();
+    startShared();     // re-read the shared board now that we can also write it
+  },
   "add-item"(form) {
     const pt = selected();
     if (!pt) return;
@@ -2219,7 +2494,9 @@ document.body.addEventListener("submit", e => {
   const form = e.target.closest("form");
   if (!form) return;
   e.preventDefault();
-  const fn = formHandlers[form.dataset.form];
+  const kind = form.dataset.form;
+  if (!SynapseRemote.canEdit() && !SUBMIT_ALLOWED.has(kind)) { toastReadOnly(); return; }
+  const fn = formHandlers[kind];
   if (fn) fn(form);
 });
 
@@ -2250,6 +2527,7 @@ document.body.addEventListener("keydown", e => {
 });
 
 document.body.addEventListener("blur", e => {
+  if (!SynapseRemote.canEdit()) return;
   const input = e.target;
   if (input && input.matches && input.matches("[data-edit-item]")) commitItemEdit(input);
   if (input && input.matches && input.matches("[data-edit-topic]")) commitTopicEdit(input);
@@ -2405,3 +2683,5 @@ autoArchive();
 render();
 pushToNotifier();   // refresh the desktop app as soon as a board tab opens
 setInterval(autoArchive, 60000);
+setInterval(() => { if (sync.state === "synced") render(); }, 30000);  // keep "saved N ago" fresh
+startShared();

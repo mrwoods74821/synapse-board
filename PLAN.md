@@ -1,7 +1,7 @@
 # synapse-board: Plan
 
-> Current milestone: meeting recordings + auto-transcripts and a never-delete
-> data model shipped; awaiting Elijah's next board feature.
+> Current milestone: milestone 14 (shared repo-backed board with editor-only
+> writes) shipped; awaiting Elijah's next board feature.
 > Updated 2026-12-09. Linked: `VISION.md` (scope), `AGENTS.md` (conventions).
 
 ## 1. Current milestone
@@ -25,7 +25,7 @@ The board's core feature set (playtests, issues, suggestions, labels, export/imp
 | 11 | Plain agenda topics | Meeting topics and talking points are a plain list, not a checklist: no topic/point checkboxes, no discussed counts or progress bar; add, rename, delete, talking-point nesting, and drag-reorder stay | Browser checks pass: zero checkboxes inside the meeting agenda, card shows "N topics", legacy discussed flags dropped on load without breaking rows, drag-reorder still works |
 | 12 | Never-delete data model | Trash is permanent (no purge, no Delete now / Empty trash, no 3-hour sweep); recordings added as a trashable kind; Import JSON merges into current state (union by id, labels unioned, trash deduped) instead of replacing | Browser checks pass: no purge/empty controls in the trash dialog, delete round-trips across all five kinds, merge import keeps existing records and adds new ones |
 | 13 | Meeting recordings + transcripts | Attach audio/video to a meeting (stored in IndexedDB); a Transcription dialog holds the gateway URL/key/models; ASR + an LLM produce a transcript split into auto-titled sections that break when the topic changes, each line timestamped, click-to-seek, and downloadable as a Word .docx | Browser E2E passes: a real WAV uploads, transcribes against the LAN gateway into titled sections (e.g. "Autosave checkpoints", "Multiplayer roadmap"), persists across reload via IndexedDB, seek and delete/restore work; Download .docx exports the transcript (output identifies as "Microsoft Word 2007+", all ZIP CRCs pass, every XML part well-formed); `node --test` 12/12 |
-| 14 | Next feature | To be set by Elijah | TBD |
+| 14 | Shared board + editor-only writes | The board is one committed file `data/board.json` (plus image files under `data/img/`) that every visitor reads; only someone holding a repo-scoped GitHub token can add/edit/delete, with changes auto-committed via the Contents API (sha-based; 409 → Reload prompt, never silent clobber). Transcript text is shared to all; recording audio/video stays in the uploader's browser | Browser checks pass: no token → read-only (controls disabled and GitHub rejects writes); token → edit commits to `main`, an unauthenticated fetch reads back the same board, and an uploaded image is served from `data/img/`; `node --test` 27/27 incl. `remote.test.mjs` |
 
 ## 3. Next tasks
 
@@ -57,8 +57,10 @@ The board's core feature set (playtests, issues, suggestions, labels, export/imp
   - **Acceptance**: the Transcript panel shows a "Download .docx" button that exports the titled sections (heading per section, timestamped speaker lines) with no third-party library; the produced file identifies as "Microsoft Word 2007+", every ZIP CRC verifies, and all XML parts parse; clicking it in the browser downloads `<meeting>-transcript.docx`; `node --test` covers the builder 12/12 2026-12-09
 - [x] Raise the recording upload cap to 10 GB (milestone 13 follow-up)
   - **Acceptance**: the "Add recording" upload accepts audio/video up to 10 GB per file (was 500 MB); over-limit files are rejected with the actual size in the message and not stored; files over 500 MB are stored but not auto-transcribed (press Create transcript) so multi-GB POSTs are opt-in; storage/quota failures report the size; browser checks pass for 11 GB reject, 600 MB store-without-auto, 100 MB auto-transcribe, and a real 1.2 MB upload producing a titled transcript 2026-12-09
-- [ ] Get Elijah's next board feature and write it into this file as milestone 14 tasks (milestone 14)
-  - **Acceptance**: milestone 14 rows carry observable Done-when criteria
+- [x] Make the board shared: everyone sees one committed board; only repo editors can change it (milestone 14)
+  - **Acceptance**: at load, every visitor reads committed `data/board.json` so they see the same meetings, playtests, reports, suggestions, docs, images and transcripts; without a token the app is read-only (mutating controls disabled and a toast explains, and any committed write without a write-capable token is rejected by GitHub); with a repo-scoped fine-grained token, edits commit back to `main` automatically (debounced) with sha-based conflict handling (409 → Reload, no clobber), the first board publishes from an editor's browser, screenshots commit as `data/img/*` files referenced by url, and recording audio/video stays local while transcript text is shared; verified in the browser (viewer read-only, editor publish + edit round-trip, unauthenticated read-back, image served via raw.githubusercontent) and `node --test` 27/27 2026-12-09
+- [ ] Get Elijah's next board feature and write it into this file as milestone 15 tasks (milestone 15)
+  - **Acceptance**: milestone 15 rows carry observable Done-when criteria
 
 ## 4. Decisions
 

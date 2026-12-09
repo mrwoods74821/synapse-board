@@ -13,12 +13,17 @@ A personal Project Synapse Planner for coordinating meetings, playtests, issues,
 - Colored labels: name your own labels and pick their colors; issues and suggestions keep separate label sets (suggestions start with idea-friendly defaults), and the board ships fixed severity colors.
 - Trash bin: deleting a playtest, meeting, report, suggestion, or recording moves it to the Trash (sidebar button) instead of losing it. Nothing is ever permanently deleted: Trash keeps items until you restore them, and the recording's audio/video stays on the device even while the item sits in Trash. Restoring a playtest brings back the reports deleted with it; restoring a recording needs its meeting to be present (restore the meeting first if both were deleted).
 - Nothing is auto-deleted. Playtests, meetings, recordings, issues, and suggestions are all kept; Import JSON now **merges** a backup into the current board (new records added, same-id records updated, labels unioned) instead of replacing everything.
-- Export/import JSON backups. The browser keeps all data locally.
+- Export/import JSON backups.
 
-Status: active, single-user. The site is hosted on GitHub Pages, but every
-board stays in the browser that created it (localStorage); publishing the
-site shares the code, not the data. Use Export/Import JSON to move a board
-between browsers.
+Status: active. The board is **shared**: it is committed to this repo as
+`data/board.json`, so everyone who opens the site sees the same meetings,
+playtests, reports, suggestions, documents, images, and transcripts — no login.
+Opening the site is **read-only**; changing it needs a repo-scoped GitHub token
+(anyone who can edit this repo). Connect with the **Connect to edit** button in
+the sidebar; an editor's changes commit back automatically and everyone else
+sees them after GitHub Pages republishes. A recording's audio/video always
+stays in the browser of whoever recorded it (too large to share); only its
+transcript text is shared.
 
 ## Installation
 
@@ -45,6 +50,29 @@ revalidate and never show a stale board after a deploy. Verify the headers with:
 python3 tests/check_headers.py
 ```
 
+## Sharing and editing
+
+Everyone who opens the site sees the one committed board (`data/board.json`) —
+meetings, playtests, reports, suggestions, documents, images, and transcripts —
+with no login. Visitors are **read-only**: add / edit / delete controls are
+disabled, and a change made without a token stays in that person's own browser,
+because a write needs a token GitHub can verify.
+
+To edit, press **Connect to edit** in the sidebar and paste a GitHub
+**fine-grained personal access token** scoped to this repository with
+**Contents: Read and write** (GitHub → Settings → Developer settings →
+Fine-grained personal access tokens). Only accounts that can edit this repo can
+mint a token that works, so editing is limited to repo collaborators. The token
+is kept only in your browser and is never part of Export JSON.
+
+Once connected, your edits commit back to `main` a moment after you make them,
+and other visitors see them after GitHub Pages republishes (about a minute).
+The first time, an editor can press **Publish my board** to push their existing
+board into the repo. Screenshots you add are committed as files under
+`data/img/` so everyone sees them without bloating the board file. If two
+editors commit at once the app asks the later one to Reload rather than
+overwriting the other's work.
+
 ## Transcription setup
 
 Meeting-recording transcription runs entirely from the browser against an
@@ -56,10 +84,12 @@ OpenAI-compatible gateway you control (no account, no third party). Open the
 - **Transcription model** — an ASR model the gateway serves (a diarizing one gives speaker labels).
 - **Structuring model** — a chat model that titles each section and marks where the topic changes.
 
-Recordings and their transcripts are stored in this browser's IndexedDB, so a
-board moves between browsers through Export/Import for its text; the media
-stays on the device that recorded it. The endpoint must allow CORS from the
-site origin (Bifrost does by default).
+Recordings and their transcripts: the transcript text is stored on the shared
+board so every visitor can read it and download the `.docx`. The recording's
+audio/video bytes stay in the browser of whoever recorded it (IndexedDB), so
+other visitors can read the transcript while only the uploader can play the
+media. The endpoint must allow CORS from the site origin (Bifrost does by
+default).
 
 Uploads accept audio or video up to **10 GB** per recording — enough for a
 meeting over an hour. A recording over 500 MB is stored but **not** transcribed
@@ -69,7 +99,7 @@ automatically (so gigabytes are never POSTed to the gateway by surprise); press
 ## Tests
 
 ```bash
-node --test                 # transcript pipeline (parsing, sectioning, .docx, fake gateway)
+node --test                 # shared storage (remote.js) + transcript pipeline (parsing, sectioning, .docx, fake gateway)
 python3 tests/check_headers.py
 ```
 
