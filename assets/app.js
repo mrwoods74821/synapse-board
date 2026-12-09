@@ -16,6 +16,14 @@ const DEFAULT_CATEGORIES = [
   { name: "Networking", color: "#61afef" },
   { name: "UI / HUD", color: "#c678dd" },
 ];
+/* Suggestions get their own label set; bug-report labels stay separate. */
+const DEFAULT_SUGGESTION_CATEGORIES = [
+  { name: "Gameplay idea", color: "#61afef" },
+  { name: "Balance", color: "#e5c07b" },
+  { name: "Quality of life", color: "#98c379" },
+  { name: "Content request", color: "#c678dd" },
+  { name: "Social / co-op", color: "#56b6c2" },
+];
 /* Palette for user-created labels. Severity colors are fixed in CSS and
    deliberately outside user control. */
 const LABEL_COLORS = ["#98c379", "#e06c75", "#61afef", "#c678dd", "#e5c07b",
@@ -106,13 +114,15 @@ function normalizeV2(data) {
     issues: (data.issues || []).map(normalizeIssue),
     meetings: (data.meetings || []).map(normalizeMeeting),
     categories: normalizeCategories(data.categories),
+    suggestionCategories: normalizeCategories(data.suggestionCategories, DEFAULT_SUGGESTION_CATEGORIES),
   };
 }
 
 /* Categories are {name, color} records. Plain strings from older saves or
    hand-made imports are accepted and given palette colors. */
-function normalizeCategories(raw) {
-  const list = Array.isArray(raw) && raw.length ? raw : DEFAULT_CATEGORIES;
+function normalizeCategories(raw, fallback) {
+  const fb = fallback && fallback.length ? fallback : DEFAULT_CATEGORIES;
+  const list = Array.isArray(raw) && raw.length ? raw : fb;
   const out = [];
   for (const c of list) {
     const obj = c && typeof c === "object" ? c : { name: c };
@@ -124,7 +134,7 @@ function normalizeCategories(raw) {
       color: LABEL_COLORS.includes(obj.color) ? obj.color : LABEL_COLORS[out.length % LABEL_COLORS.length],
     });
   }
-  return out.length ? out : DEFAULT_CATEGORIES.map(o => ({ ...o }));
+  return out.length ? out : fb.map(o => ({ ...o }));
 }
 
 /* v1 kept issues nested inside playtests and used a pseudo playtest with
@@ -186,8 +196,10 @@ function todayISO() { return new Date().toISOString().slice(0, 10); }
 const sourceName = id => (id === GENERAL ? "General" : (byId(id) ? byId(id).name : "Removed playtest"));
 const issuesOf = sourceId => state.issues.filter(i => i.sourceId === sourceId);
 const catName = c => c || "Uncategorized";
+const labelListFor = type => (type === "suggestion" ? state.suggestionCategories : state.categories);
 const catColor = name => {
-  const hit = state.categories.find(c => c.name === name);
+  const hit = state.categories.find(c => c.name === name) ||
+    (state.suggestionCategories || []).find(c => c.name === name);
   return hit ? hit.color : "#9a9a9a";
 };
 
@@ -556,12 +568,12 @@ function issuesSidebarHTML(kind) {
 
   const cats = [
     row("category", "all", `All ${noun}`, match(() => true).length),
-    ...state.categories.map(c => {
-      const inUse = state.issues.some(i => i.category === c.name);
+    ...labelListFor(kind).map(c => {
+      const inUse = state.issues.some(i => i.type === kind && i.category === c.name);
       const tools = `
         <span class="filt-tools">
-          <span class="icon-btn" data-action="rename-category" data-name="${esc(c.name)}" title="Rename label or change its color">✎</span>
-          <span class="icon-btn" data-action="delete-category" data-name="${esc(c.name)}" title="${inUse ? `${noun} move to Uncategorized` : "Delete label"}">${inUse ? "!" : "✕"}</span>
+          <span class="icon-btn" data-action="rename-category" data-kind="${kind}" data-name="${esc(c.name)}" title="Rename label or change its color">✎</span>
+          <span class="icon-btn" data-action="delete-category" data-kind="${kind}" data-name="${esc(c.name)}" title="${inUse ? `${noun} move to Uncategorized` : "Delete label"}">${inUse ? "!" : "✕"}</span>
         </span>`;
       return row("category", c.name, c.name, match(i => i.category === c.name).length, tools, c.color, c.name);
     }),
@@ -811,7 +823,9 @@ function issueCardHTML(issue) {
   const thumbs = issue.images.map(img =>
     `<img class="thumb" src="${img.dataUrl}" alt="${esc(img.name || "issue image")}"
           data-action="lightbox" data-src="${img.dataUrl}">`).join("");
-  const catOpts = ["", ...state.categories.map(c => c.name)].map(c =>
+  const cardCats = labelListFor(issue.type).slice();
+  if (issue.category && !cardCats.some(c => c.name === issue.category)) cardCats.push({ name: issue.category });
+  const catOpts = ["", ...cardCats.map(c => c.name)].map(c =>
     `<option value="${esc(c)}" ${issue.category === c ? "selected" : ""}>${esc(catName(c))}</option>`).join("");
   const srcOpts = [GENERAL, ...state.playtests.map(p => p.id)].map(id =>
     `<option value="${id}" ${issue.sourceId === id ? "selected" : ""}>${esc(sourceName(id))}</option>`).join("");
@@ -978,8 +992,9 @@ function meetingModal(m) {
   document.getElementById("mt-title").focus();
 }
 
-function renameCategoryModal(old) {
-  const cat = state.categories.find(c => c.name === old);
+function renameCategoryModal(old, kind) {
+  const list = labelListFor(kind);
+  const cat = list.find(c => c.name === old);
   const cur = cat ? cat.color : LABEL_COLORS[0];
   openDialog(`
     <h3>Rename label</h3>
@@ -998,13 +1013,14 @@ function renameCategoryModal(old) {
                   style="background:${col}" data-action="pick-rename-color" data-color="${col}" title="${col}"></span>`).join("")}
         </div>
       </div>
-      <p class="dialog-hint">Issues and suggestions filed under this label move to the new name.</p>
+      <p class="dialog-hint">${kind === "suggestion" ? "Suggestions" : "Issue reports"} filed under this label move to the new name.</p>
       <div class="dialog-actions">
         <button type="button" class="btn" data-action="close-modal">Cancel</button>
         <button type="submit" class="btn btn-accent">Save</button>
       </div>
     </form>`);
   modalRoot.__renameOld = old;
+  modalRoot.__renameKind = kind === "suggestion" ? "suggestion" : "bug";
   const input = document.getElementById("cat-rename");
   input.focus();
   input.select();
@@ -1015,7 +1031,9 @@ function renameCategoryModal(old) {
 function issueModalFormHTML(editing, editIssue, curType, curSource, curCat) {
   const srcOpts = [GENERAL, ...state.playtests.map(p => p.id)].map(id =>
     `<option value="${id}" ${id === curSource ? "selected" : ""}>${esc(sourceName(id))}</option>`).join("");
-  const catOpts = ["", ...state.categories.map(c => c.name)].map(c =>
+  const modalCats = labelListFor(curType).slice();
+  if (curCat && !modalCats.some(c => c.name === curCat)) modalCats.push({ name: curCat });
+  const catOpts = ["", ...modalCats.map(c => c.name)].map(c =>
     `<option value="${esc(c)}" ${c === curCat ? "selected" : ""}>${esc(catName(c))}</option>`).join("");
   const title = editing ? "Edit entry" : (curType === "suggestion" ? "New suggestion" : "Report issue");
   const idea = curType === "suggestion";
@@ -1290,7 +1308,7 @@ const clickActions = {
   },
   "rename-category"(el, e) {
     e.stopPropagation();
-    renameCategoryModal(el.dataset.name);
+    renameCategoryModal(el.dataset.name, el.dataset.kind);
   },
   "pick-rename-color"(el, e) {
     e.stopPropagation();
@@ -1308,10 +1326,12 @@ const clickActions = {
   "delete-category"(el, e) {
     e.stopPropagation();
     const name = el.dataset.name;
-    const inUse = state.issues.filter(i => i.category === name).length;
-    if (inUse && !confirm(`"${name}" is used by ${inUse} entry(ies). They will become Uncategorized.`)) return;
-    state.categories = state.categories.filter(c => c.name !== name);
-    state.issues.forEach(i => { if (i.category === name) i.category = ""; });
+    const kind = el.dataset.kind === "suggestion" ? "suggestion" : "bug";
+    const key = kind === "suggestion" ? "suggestionCategories" : "categories";
+    const inUse = state.issues.filter(i => i.type === kind && i.category === name).length;
+    if (inUse && !confirm(`"${name}" is used by ${inUse} ${kind === "suggestion" ? "suggestion(s)" : "report(s)"}. They will become Uncategorized.`)) return;
+    state[key] = state[key].filter(c => c.name !== name);
+    state.issues.forEach(i => { if (i.type === kind && i.category === name) i.category = ""; });
     if (ui.filter.category === name) ui.filter.category = "all";
     save();
     render();
@@ -1537,10 +1557,13 @@ const formHandlers = {
   "add-category"(form) {
     const name = new FormData(form).get("name").toString().trim();
     if (!name) return;
-    if (state.categories.some(c => c.name.toLowerCase() === name.toLowerCase())) { alert("Label exists."); return; }
-    state.categories.push({
+    const kind = ui.view === "suggestions" ? "suggestion" : "bug";
+    const key = kind === "suggestion" ? "suggestionCategories" : "categories";
+    const list = state[key];
+    if (list.some(c => c.name.toLowerCase() === name.toLowerCase())) { alert("Label exists."); return; }
+    list.push({
       name,
-      color: safeColor(ui.newCatColor, LABEL_COLORS[state.categories.length % LABEL_COLORS.length]),
+      color: safeColor(ui.newCatColor, LABEL_COLORS[list.length % LABEL_COLORS.length]),
     });
     ui.newCatName = "";
     ui.filter.category = name;
@@ -1549,16 +1572,19 @@ const formHandlers = {
   },
   "rename-category"(form) {
     const old = modalRoot.__renameOld || "";
+    const kind = modalRoot.__renameKind || "bug";
+    const key = kind === "suggestion" ? "suggestionCategories" : "categories";
+    const list = state[key];
     const fd = new FormData(form);
     const next = String(fd.get("name")).trim();
     const color = safeColor(String(fd.get("color")), "");
     if (!next) return;
-    const cat = state.categories.find(c => c.name === old);
+    const cat = list.find(c => c.name === old);
     if (!cat) { closeModal(); return; }
-    if (next !== old && state.categories.some(c => c.name.toLowerCase() === next.toLowerCase())) { alert("Label exists."); return; }
+    if (next !== old && list.some(c => c.name.toLowerCase() === next.toLowerCase())) { alert("Label exists."); return; }
     cat.name = next;
     cat.color = color;
-    state.issues.forEach(i => { if (i.category === old) i.category = next; });
+    state.issues.forEach(i => { if (i.type === kind && i.category === old) i.category = next; });
     if (ui.filter.category === old) ui.filter.category = next;
     save();
     closeModal();

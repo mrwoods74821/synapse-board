@@ -7,7 +7,7 @@ A personal Project Synapse Planner for coordinating meetings, playtests, issues,
 - Issues: file bug reports anywhere in the game, inside or outside a playtest, with notes, pasted console errors, and screenshots. Suggestions take notes and screenshots only.
 - Suggestions: a dedicated inbox for ideas, filed the same way.
 - Auto-archive: once a playtest's or meeting's last occurrence (plus duration) has passed, the playtest moves to Archived and the meeting moves to Past marked "Ended". Moving a meeting back to a future date reopens it; playtests reopen via their status control.
-- Colored labels: name your own labels and pick their colors; the board ships fixed severity colors.
+- Colored labels: name your own labels and pick their colors; issues and suggestions keep separate label sets (suggestions start with idea-friendly defaults), and the board ships fixed severity colors.
 - Export/import JSON backups. The browser keeps all data locally.
 
 Status: active, single-user, local-only.
