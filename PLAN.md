@@ -1,6 +1,6 @@
 # synapse-board: Plan
 
-> Current milestone: recurring events with durations shipped; awaiting Elijah's next board feature.
+> Current milestone: auto-archive shipped; awaiting Elijah's next board feature.
 > Updated 2026-12-09. Linked: `VISION.md` (scope), `AGENTS.md` (conventions).
 
 ## 1. Current milestone
@@ -16,7 +16,8 @@ The board's core feature set (playtests, issues, suggestions, labels, export/imp
 | 3 | Meetings planner | Meetings section (date, title) plus per-meeting planning: topics with talking points, discussed/done checkboxes, inline rename, drag-reorder, progress counts | `feat/meetings` commit passes gates and the planner flow works in the browser at `http://localhost:8080` |
 | 4 | Event times and zones | Exact optional start times on playtests and meetings with a chosen IANA zone; display always converts to the viewer's own zone | Browser shows a meeting set 5:00 PM EST as local time with a `(set …)` note; date-only records unaffected |
 | 5 | Recurring events | Optional repeat rules (daily/weekly/monthly, every N, until date) and per-session durations on playtests and meetings; occurrences shown in detail views, next occurrence drives sidebars/hints | A biweekly meeting set in EST lists converted local occurrences until its end date; finished series read "Ended"; old records unaffected |
-| 6 | Next feature | To be set by Elijah | TBD |
+| 6 | Auto-archive | Ended playtests move to Archived and ended meetings move to Past marked "Ended" (last occurrence plus duration; infinite series never end); meetings reopened by moving to a future date | Boot and 60-second sweep verified in the browser: yesterday and past-time records archive, today no-time records stay open, reopening works, statuses persist |
+| 7 | Next feature | To be set by Elijah | TBD |
 
 ## 3. Next tasks
 
@@ -28,8 +29,10 @@ The board's core feature set (playtests, issues, suggestions, labels, export/imp
   - **Acceptance**: EST-set meeting renders converted local time with original-zone note; DST case correct; edit modal round-trips; persisted; verified in the browser 2026-12-09
 - [x] Add recurrence and durations to meetings and playtests (milestone 5)
   - **Acceptance**: repeat rules expand converted local occurrences (monthly re-anchors on the base day), durations show end times, finished series read "Ended", edit modals round-trip, persisted; verified in the browser 2026-12-09
-- [ ] Get Elijah's next board feature and write it into this file as milestone 6 tasks (milestone 6)
-  - **Acceptance**: milestone 6 rows carry observable Done-when criteria
+- [x] Auto-archive ended playtests and meetings (milestone 6)
+  - **Acceptance**: boot and 60-second sweep archive records whose last occurrence plus duration passed (day resolution when date-only, infinite series never), meetings gain a recomputed `status` so future-dated edits reopen them; statuses persist across reload; verified in the browser 2026-12-09
+- [ ] Get Elijah's next board feature and write it into this file as milestone 7 tasks (milestone 7)
+  - **Acceptance**: milestone 7 rows carry observable Done-when criteria
 
 ## 4. Decisions
 

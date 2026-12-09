@@ -93,6 +93,7 @@ function normalizeMeeting(m) {
     tz: validZone(m.tz) ? m.tz : "",
     duration: normalizeDuration(m.duration),
     recurrence: normalizeRecurrence(m.recurrence),
+    status: m.status === "archived" ? "archived" : "scheduled",
     topics: (Array.isArray(m.topics) ? m.topics : []).map(normalizeTopic).filter(t => t.text),
     created: m.created || Date.now(),
   };
@@ -342,10 +343,37 @@ function nextOccurrence(rec) {
   return dates.find(d => d >= todayISO()) || dates[dates.length - 1];
 }
 
-function seriesOver(rec) {
-  if (!rec.recurrence || rec.recurrence.freq === "none") return false;
-  const dates = occurrenceDates(rec);
-  return dates[dates.length - 1] < todayISO();
+function lastOccurrenceDate(rec) {
+  const r = rec.recurrence;
+  if (!r || r.freq === "none") return rec.date;
+  if (!r.until) return null;                        // infinite series: never ends
+  if (rec.date > r.until) return rec.date;
+  let cur = rec.date;
+  for (let n = 0; n < 5000; n++) {                  // far above the 40-occurrence render cap
+    const nx = shiftDate(cur, r.freq, r.interval, +rec.date.slice(8, 10));
+    if (nx > r.until) return cur;
+    cur = nx;
+  }
+  return cur;
+}
+
+function endedInstant(rec) {
+  const last = lastOccurrenceDate(rec);
+  if (!last) return null;
+  if (!rec.time) return new Date(last + "T23:59:59").getTime();   // day resolution
+  const start = zonedWallTimeToUtc(last, rec.time, rec.tz);
+  if (start == null) return null;
+  return start + (rec.duration ? rec.duration * 60000 : 0);
+}
+
+function eventEnded(rec) {
+  const end = endedInstant(rec);
+  return end != null && end < Date.now();
+}
+
+function seriesFinished(rec) {
+  const last = lastOccurrenceDate(rec);
+  return last != null && last < todayISO();
 }
 
 const FREQ_NOUN = { daily: "day", weekly: "week", monthly: "month" };
@@ -364,7 +392,7 @@ function recurrencePhrase(rec) {
 function occurrencesHTML(rec) {
   if (!rec.recurrence || rec.recurrence.freq === "none") return "";
   const dates = occurrenceDates(rec);
-  const shown = seriesOver(rec) ? dates.slice(-6)
+  const shown = seriesFinished(rec) ? dates.slice(-6)
     : dates.filter(d => d >= nextOccurrence(rec)).slice(0, 6);
   const items = shown.map(d => `
     <li>${fmtDate(d, { weekday: "short", month: "short", day: "numeric" })}${occTimeLabel(rec, d)}</li>`).join("");
@@ -386,7 +414,7 @@ function dayHint(pt) {
   if (pt.status === "active") return '<span class="pl-hint">Active</span>';
   if (pt.status === "archived") return "";
   const days = daysUntil(nextOccurrence(pt));
-  if (seriesOver(pt)) return '<span class="pl-hint">Ended</span>';
+  if (seriesFinished(pt)) return '<span class="pl-hint">Ended</span>';
   if (days < 0) return '<span class="pl-hint overdue">Overdue</span>';
   if (days === 0) return '<span class="pl-hint">Today</span>';
   if (days <= 2) return `<span class="pl-hint">In ${days}d</span>`;
@@ -398,8 +426,8 @@ function daysUntil(dateStr) {
 }
 
 function meetingHint(m) {
+  if (eventEnded(m)) return '<span class="pl-hint">Ended</span>';
   const days = daysUntil(nextOccurrence(m));
-  if (seriesOver(m)) return '<span class="pl-hint">Ended</span>';
   if (days < 0) return '<span class="pl-hint">Past</span>';
   if (days === 0) return '<span class="pl-hint">Today</span>';
   if (days <= 2) return `<span class="pl-hint">In ${days}d</span>`;
@@ -489,8 +517,8 @@ function meetingsSidebarHTML() {
     .slice()
     .sort((a, b) => nextOccurrence(a).localeCompare(nextOccurrence(b)) || a.created - b.created);
   const today = todayISO();
-  const upcoming = sorted.filter(m => nextOccurrence(m) >= today);
-  const past = sorted.filter(m => nextOccurrence(m) < today).reverse();
+  const upcoming = sorted.filter(m => !eventEnded(m));
+  const past = sorted.filter(m => eventEnded(m)).reverse();
   const card = m => `
     <button class="pl-card${m.id === state.selectedMeeting ? " selected" : ""}"
             type="button" data-action="select-meeting" data-id="${m.id}">
@@ -1685,6 +1713,29 @@ document.getElementById("lightbox").addEventListener("click", () => {
   document.getElementById("lightbox").hidden = true;
 });
 
+/* ---------- Auto-archive ---------- */
+
+/* A playtest or meeting has "ended" when its last occurrence plus its
+   duration has passed (day resolution when no time is set; an infinite
+   series never ends). The sweep archives playtests one-way (manual status
+   stays the escape hatch) and recomputes meeting status both ways, so
+   moving a meeting back to a future date reopens it. */
+
+function autoArchive() {
+  let changed = false;
+  for (const pt of state.playtests) {
+    if (pt.status !== "archived" && eventEnded(pt)) { pt.status = "archived"; changed = true; }
+  }
+  for (const m of state.meetings) {
+    const want = eventEnded(m) ? "archived" : "scheduled";
+    if ((m.status || "scheduled") !== want) { m.status = want; changed = true; }
+  }
+  if (!changed) return false;
+  save();
+  render();
+  return true;
+}
+
 /* ---------- Boot ---------- */
 
 if (state.playtests.length) state.selected = state.playtests[0].id;
@@ -1692,4 +1743,6 @@ if (state.meetings.length) {
   const byDate = state.meetings.slice().sort((a, b) => a.date.localeCompare(b.date) || a.created - b.created);
   state.selectedMeeting = (byDate.find(m => m.date >= todayISO()) || byDate[0]).id;
 }
+autoArchive();
 render();
+setInterval(autoArchive, 60000);
