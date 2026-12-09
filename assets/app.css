@@ -1396,3 +1396,24 @@ body.readonly form textarea[disabled] {
   opacity: 1;
   transform: translateX(-50%) translateY(0);
 }
+
+/* ---------- Colophon ---------- */
+
+#colophon {
+  flex: 0 0 auto;
+  padding: 8px 16px 10px;
+  text-align: right;
+  font-size: 12px;
+  border-top: 1px solid var(--line-soft);
+}
+
+#colophon a {
+  color: #9a9a9a;
+  text-decoration: none;
+}
+
+#colophon a:hover,
+#colophon a:focus-visible {
+  color: var(--text-bright);
+  text-decoration: underline;
+}
