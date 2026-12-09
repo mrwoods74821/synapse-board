@@ -1010,24 +1010,29 @@ function renameCategoryModal(old) {
   input.select();
 }
 
-function issueModal(defaultSource, editIssue) {
-  const editing = !!editIssue;
-  const curSource = editing ? editIssue.sourceId : defaultSource;
-  const curCat = editing ? editIssue.category : "";
-  const curType = editing ? editIssue.type
-    : (ui.view === "suggestions" ? "suggestion" : "bug");
+/* Dialog body for issues and suggestions; split out of issueModal so the
+   template's conditionals stay their own unit (complexity gate). */
+function issueModalFormHTML(editing, editIssue, curType, curSource, curCat) {
   const srcOpts = [GENERAL, ...state.playtests.map(p => p.id)].map(id =>
     `<option value="${id}" ${id === curSource ? "selected" : ""}>${esc(sourceName(id))}</option>`).join("");
   const catOpts = ["", ...state.categories.map(c => c.name)].map(c =>
     `<option value="${esc(c)}" ${c === curCat ? "selected" : ""}>${esc(catName(c))}</option>`).join("");
-
-  openDialog(`
-    <h3>${editing ? "Edit entry" : (curType === "suggestion" ? "New suggestion" : "Report issue")}</h3>
+  const title = editing ? "Edit entry" : (curType === "suggestion" ? "New suggestion" : "Report issue");
+  const idea = curType === "suggestion";
+  const submit = editing ? "Save changes" : (idea ? "Add suggest" : "Add report");
+  const consoleField = idea ? "" : `
+      <div class="field" id="is-console-field">
+        <label for="is-console">Console errors (optional)</label>
+        <textarea id="is-console" name="consoleLog" class="console-input"
+                  placeholder="Paste console output: errors, stack traces, log spam...">${editing ? esc(editIssue.consoleLog) : ""}</textarea>
+      </div>`;
+  return `
+    <h3>${title}</h3>
     <form data-form="issue">
       <div class="field">
-        <label for="is-title">${curType === "suggestion" ? "Your idea" : "What happened"}</label>
+        <label for="is-title">${idea ? "Your idea" : "What happened"}</label>
         <input id="is-title" name="title" maxlength="160" required
-               placeholder="${curType === "suggestion" ? "e.g. Add a map vote at round end" : "e.g. Falling through terrain near tower"}"
+               placeholder="${idea ? "e.g. Add a map vote at round end" : "e.g. Falling through terrain near tower"}"
                value="${editing ? esc(editIssue.title) : ""}">
       </div>
       <div class="field-row">
@@ -1051,7 +1056,7 @@ function issueModal(defaultSource, editIssue) {
           <label for="is-type">Type</label>
           <select id="is-type" name="type">
             <option value="bug" ${curType === "bug" ? "selected" : ""}>Issue</option>
-            <option value="suggestion" ${curType === "suggestion" ? "selected" : ""}>Suggestion</option>
+            <option value="suggestion" ${idea ? "selected" : ""}>Suggestion</option>
           </select>
         </div>
       </div>
@@ -1059,12 +1064,7 @@ function issueModal(defaultSource, editIssue) {
         <label for="is-notes">Notes</label>
         <textarea id="is-notes" name="notes" placeholder="Steps, location, frequency, suspected cause...">${editing ? esc(editIssue.notes) : ""}</textarea>
       </div>
-      ${curType === "suggestion" ? "" : `
-      <div class="field" id="is-console-field">
-        <label for="is-console">Console errors (optional)</label>
-        <textarea id="is-console" name="consoleLog" class="console-input"
-                  placeholder="Paste console output: errors, stack traces, log spam...">${editing ? esc(editIssue.consoleLog) : ""}</textarea>
-      </div>`}
+      ${consoleField}
       <div class="field">
         <label>Images</label>
         <div class="dropzone" id="dropzone">Click to choose screenshots or drop them here</div>
@@ -1073,9 +1073,19 @@ function issueModal(defaultSource, editIssue) {
       </div>
       <div class="dialog-actions">
         <button type="button" class="btn" data-action="close-modal">Cancel</button>
-        <button type="submit" id="is-submit" class="btn btn-accent">${editing ? "Save changes" : (curType === "suggestion" ? "Add suggest" : "Add report")}</button>
+        <button type="submit" id="is-submit" class="btn btn-accent">${submit}</button>
       </div>
-    </form>`);
+    </form>`;
+}
+
+function issueModal(defaultSource, editIssue) {
+  const editing = !!editIssue;
+  const curSource = editing ? editIssue.sourceId : defaultSource;
+  const curCat = editing ? editIssue.category : "";
+  const curType = editing ? editIssue.type
+    : (ui.view === "suggestions" ? "suggestion" : "bug");
+
+  openDialog(issueModalFormHTML(editing, editIssue, curType, curSource, curCat));
 
   const pending = editing ? editIssue.images.slice() : [];
   if (editing) drawPreviews();
