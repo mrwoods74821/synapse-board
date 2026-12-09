@@ -189,6 +189,38 @@ function save() {
   } catch (e) {
     alert("Could not save. Browser storage may be full. Use Export JSON to back up.");
   }
+  pushToNotifier();
+}
+
+/* ---------- Desktop Notifier bridge ----------
+   The Synapse Notifier desktop app listens on 127.0.0.1. Every save pushes
+   the whole board so the app's dashboard and reminders stay current without
+   the user exporting anything. Requests from the https board to loopback are
+   allowed because browsers treat 127.0.0.1 as a trustworthy origin, and the
+   app answers the Private Network Access preflight. Failures are silent:
+   the board works fine with the app closed. */
+
+const NOTIFIER_PORT_KEY = "synapse.not…port";
+const NOTIFIER_DEFAULT_PORT = 8731;
+
+function notifierEndpoint() {
+  let port = NOTIFIER_DEFAULT_PORT;
+  try {
+    const saved = parseInt(localStorage.getItem(NOTIFIER_PORT_KEY), 10);
+    if (Number.isInteger(saved) && saved > 0 && saved < 65536) port = saved;
+  } catch (e) { /* storage unavailable: use the default */ }
+  return `http://127.0.0.1:${port}/board`;
+}
+
+function pushToNotifier() {
+  try {
+    const res = () => {};
+    fetch(notifierEndpoint(), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sent: Date.now(), board: state }),
+    }).catch(res);
+  } catch (e) { /* Notifier not running */ }
 }
 
 /* ---------- Helpers ---------- */
@@ -1908,4 +1940,5 @@ if (state.meetings.length) {
 autoArchive();
 purgeExpired();
 render();
+pushToNotifier();   // refresh the desktop app as soon as a board tab opens
 setInterval(() => { autoArchive(); purgeExpired(); }, 60000);
