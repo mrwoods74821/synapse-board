@@ -57,6 +57,13 @@ input:focus, select:focus, textarea:focus {
   border-color: var(--text-dim);
 }
 
+/* Native date/number/select controls have different intrinsic heights (±2px);
+   pin one height so side-by-side fields in dialog rows line up exactly. */
+.field input:not([type="checkbox"]):not([type="file"]),
+.field select {
+  height: 38px;
+}
+
 /* ---------- Header ---------- */
 
 header {
@@ -965,6 +972,7 @@ select option {
 .field-row {
   display: flex;
   flex-wrap: wrap;
+  align-items: flex-end;   /* keep inputs on one line even if a label wraps */
   gap: 12px;
 }
 
