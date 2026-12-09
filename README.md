@@ -1,6 +1,6 @@
 # synapse-board
 
-A personal Project Synapse board for coordinating all playtests, issues, and suggestions.
+A personal Project Synapse Planner for coordinating meetings, playtests, issues, and suggestions.
 
 - Playtest schedule: create playtests with dates, optional exact start times and zones, durations, and repeating series (daily/weekly/monthly with an end date), plus pass/fail checklists.
 - Meetings: schedule meetings with dates, exact times, and time zones, optionally repeating (daily/weekly/monthly, every N, until an end date) with per-session durations; plan each one with discussion topics, talking points, discussed/done checkboxes, drag-to-reorder topics, and covered-progress counts.

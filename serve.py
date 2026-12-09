@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Serve the Synapse Board with revalidation headers.
+"""Serve the Project Synapse Planner with revalidation headers.
 
 python -m http.server sends no Cache-Control, so browsers cache heuristically
 and can show a stale board for a long time after deploys. This server adds

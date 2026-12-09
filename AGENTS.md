@@ -1,6 +1,6 @@
 # synapse-board: Agent instructions
 
-> A personal Project Synapse board for coordinating playtests, issues, and suggestions.
+> A personal Project Synapse Planner for coordinating meetings, playtests, issues, and suggestions.
 > Single-page app in vanilla JavaScript with localStorage persistence, served by a 28-line Python stdlib server. No build step, no framework, no network calls from the client.
 
 ## Reference documents
