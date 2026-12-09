@@ -2,8 +2,8 @@
 
 A personal Project Synapse board for coordinating all playtests, issues, and suggestions.
 
-- Playtest schedule: create playtests with dates, optional exact start times and zones, statuses, and pass/fail checklists.
-- Meetings: schedule meetings with dates, exact times, and time zones, then plan each one: discussion topics with talking points, discussed/done checkboxes, drag-to-reorder topics, and covered-progress counts.
+- Playtest schedule: create playtests with dates, optional exact start times and zones, durations, and repeating series (daily/weekly/monthly with an end date), plus pass/fail checklists.
+- Meetings: schedule meetings with dates, exact times, and time zones, optionally repeating (daily/weekly/monthly, every N, until an end date) with per-session durations; plan each one with discussion topics, talking points, discussed/done checkboxes, drag-to-reorder topics, and covered-progress counts.
 - Issues: file bug reports anywhere in the game, inside or outside a playtest, with notes, pasted console errors, and screenshots.
 - Suggestions: a dedicated inbox for ideas, filed the same way.
 - Colored labels: name your own labels and pick their colors; the board ships fixed severity colors.

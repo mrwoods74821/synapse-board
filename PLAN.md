@@ -1,6 +1,6 @@
 # synapse-board: Plan
 
-> Current milestone: event times and zones shipped; awaiting Elijah's next board feature.
+> Current milestone: recurring events with durations shipped; awaiting Elijah's next board feature.
 > Updated 2026-12-09. Linked: `VISION.md` (scope), `AGENTS.md` (conventions).
 
 ## 1. Current milestone
@@ -15,7 +15,8 @@ The board's core feature set (playtests, issues, suggestions, labels, export/imp
 | 2 | Quality scaffold | Orientation docs, hooks, MegaLinter, Lizard (changed mode), graphify graph | Intake commit passes pre-push gates with zero findings |
 | 3 | Meetings planner | Meetings section (date, title) plus per-meeting planning: topics with talking points, discussed/done checkboxes, inline rename, drag-reorder, progress counts | `feat/meetings` commit passes gates and the planner flow works in the browser at `http://localhost:8080` |
 | 4 | Event times and zones | Exact optional start times on playtests and meetings with a chosen IANA zone; display always converts to the viewer's own zone | Browser shows a meeting set 5:00 PM EST as local time with a `(set …)` note; date-only records unaffected |
-| 5 | Next feature | To be set by Elijah | TBD |
+| 5 | Recurring events | Optional repeat rules (daily/weekly/monthly, every N, until date) and per-session durations on playtests and meetings; occurrences shown in detail views, next occurrence drives sidebars/hints | A biweekly meeting set in EST lists converted local occurrences until its end date; finished series read "Ended"; old records unaffected |
+| 6 | Next feature | To be set by Elijah | TBD |
 
 ## 3. Next tasks
 
@@ -25,8 +26,10 @@ The board's core feature set (playtests, issues, suggestions, labels, export/imp
   - **Acceptance**: create/edit meetings, add topics and talking points, check discussed state, reorder topics, reload with everything persisted and old string-topic saves migrated; verified in the browser 2026-12-09
 - [x] Add exact times + time zones to meetings and playtests (milestone 4)
   - **Acceptance**: EST-set meeting renders converted local time with original-zone note; DST case correct; edit modal round-trips; persisted; verified in the browser 2026-12-09
-- [ ] Get Elijah's next board feature and write it into this file as milestone 5 tasks (milestone 5)
-  - **Acceptance**: milestone 5 rows carry observable Done-when criteria
+- [x] Add recurrence and durations to meetings and playtests (milestone 5)
+  - **Acceptance**: repeat rules expand converted local occurrences (monthly re-anchors on the base day), durations show end times, finished series read "Ended", edit modals round-trip, persisted; verified in the browser 2026-12-09
+- [ ] Get Elijah's next board feature and write it into this file as milestone 6 tasks (milestone 6)
+  - **Acceptance**: milestone 6 rows carry observable Done-when criteria
 
 ## 4. Decisions
 

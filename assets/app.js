@@ -39,6 +39,8 @@ function normalizePlaytest(pt) {
     date: /^\d{4}-\d{2}-\d{2}$/.test(pt.date) ? pt.date : todayISO(),
     time: TIME_RE.test(pt.time) ? pt.time : "",
     tz: validZone(pt.tz) ? pt.tz : "",
+    duration: normalizeDuration(pt.duration),
+    recurrence: normalizeRecurrence(pt.recurrence),
     status: ["planned", "active", "archived"].includes(pt.status) ? pt.status : "planned",
     created: pt.created || Date.now(),
     checklist: Array.isArray(pt.checklist) ? pt.checklist.map(i => ({
@@ -89,6 +91,8 @@ function normalizeMeeting(m) {
     date: /^\d{4}-\d{2}-\d{2}$/.test(m.date) ? m.date : todayISO(),
     time: TIME_RE.test(m.time) ? m.time : "",
     tz: validZone(m.tz) ? m.tz : "",
+    duration: normalizeDuration(m.duration),
+    recurrence: normalizeRecurrence(m.recurrence),
     topics: (Array.isArray(m.topics) ? m.topics : []).map(normalizeTopic).filter(t => t.text),
     created: m.created || Date.now(),
   };
@@ -255,44 +259,159 @@ function zonedWallTimeToUtc(dateStr, timeStr, tz) {
 }
 
 /* The instant an event happens, or null when it has no exact time. */
-function eventWhen(rec) {
-  return rec.time ? zonedWallTimeToUtc(rec.date, rec.time, rec.tz) : null;
+function eventWhen(rec, dateStr = rec.date) {
+  return rec.time ? zonedWallTimeToUtc(dateStr, rec.time, rec.tz) : null;
 }
 
 const fmtClock = (when, tz) =>
   new Date(when).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", timeZone: tz || localZone() });
 
 /* Short label for sidebars: viewer-local clock only. */
-function eventTimeShort(rec) {
-  const w = eventWhen(rec);
+function eventTimeShort(rec, dateStr = rec.date) {
+  const w = eventWhen(rec, dateStr);
   return w == null ? "" : fmtClock(w);
 }
 
-/* Full label for detail views: viewer-local clock, plus what was set when
-   the event was scheduled in a different zone. */
-function eventTimeFull(rec) {
-  const w = eventWhen(rec);
+/* Full label for detail views: viewer-local clock (plus end when the record
+   has a duration), and what was set when scheduled in a different zone. */
+function eventTimeFull(rec, dateStr = rec.date) {
+  const w = eventWhen(rec, dateStr);
   if (w == null) return "";
-  const local = `${fmtClock(w)} ${zoneAbbr(localZone(), w)}`;
+  const end = rec.duration ? `–${fmtClock(w + rec.duration * 60000)}` : "";
+  const local = `${fmtClock(w)}${end} ${zoneAbbr(localZone(), w)}`;
   if (!rec.tz || rec.tz === localZone()) return local;
-  return `${local} (set ${fmtClock(w, rec.tz)} ${zoneAbbr(rec.tz, w)})`;
+  const setEnd = rec.duration ? `–${fmtClock(w + rec.duration * 60000, rec.tz)}` : "";
+  return `${local} (set ${fmtClock(w, rec.tz)}${setEnd} ${zoneAbbr(rec.tz, w)})`;
+}
+
+/* ---------- Recurrence ----------
+   Records may repeat on a calendar rule and carry a per-occurrence
+   duration in minutes. Occurrences are expanded at render time from the
+   base date, so old saves without these fields are simply non-recurring
+   with no duration. */
+
+function normalizeRecurrence(r) {
+  const o = r && typeof r === "object" ? r : {};
+  const freq = ["daily", "weekly", "monthly"].includes(o.freq) ? o.freq : "none";
+  if (freq === "none") return { freq: "none", interval: 1, until: "" };
+  const interval = Number.isInteger(+o.interval) && +o.interval >= 1 && +o.interval <= 60 ? +o.interval : 1;
+  return { freq, interval, until: /^\d{4}-\d{2}-\d{2}$/.test(o.until) ? o.until : "" };
+}
+
+function normalizeDuration(v) {
+  const n = Number(v);
+  return Number.isFinite(n) && n >= 0 && n <= 10080 ? Math.round(n) : 0;
+}
+
+/* Calendar arithmetic on YYYY-MM-DD strings (UTC-based; DST can never
+   slide an occurrence onto the wrong day). Monthly occurrences re-anchor
+   on the base day and clamp to short months, so a Jan-31 series lands on
+   Feb-28, then Mar-31 again. */
+function shiftDate(dateStr, freq, interval, baseDay) {
+  if (freq === "monthly") {
+    const [y, mo] = dateStr.split("-").map(Number);
+    const day = baseDay || Math.min(+dateStr.slice(8, 10), 31);
+    const anchor = new Date(Date.UTC(y, mo - 1 + interval, 1));
+    const dim = new Date(Date.UTC(anchor.getUTCFullYear(), anchor.getUTCMonth() + 1, 0)).getUTCDate();
+    return new Date(Date.UTC(anchor.getUTCFullYear(), anchor.getUTCMonth(), Math.min(day, dim)))
+      .toISOString().slice(0, 10);
+  }
+  const step = freq === "weekly" ? 7 * interval : interval;
+  const d = new Date(dateStr + "T00:00:00Z");
+  d.setUTCDate(d.getUTCDate() + step);
+  return d.toISOString().slice(0, 10);
+}
+
+/* Occurrence dates, capped so infinite series expand only windowedly. */
+function occurrenceDates(rec, cap = 40) {
+  const r = rec.recurrence;
+  if (!r || r.freq === "none") return [rec.date];
+  const dates = [];
+  let cur = rec.date;
+  while (cur && dates.length < cap && (!r.until || cur <= r.until)) {
+    dates.push(cur);
+    cur = shiftDate(cur, r.freq, r.interval, +rec.date.slice(8, 10));
+  }
+  return dates;
+}
+
+/* The next occurrence on or after today, or the last one if the series
+   has already finished. */
+function nextOccurrence(rec) {
+  const dates = occurrenceDates(rec);
+  return dates.find(d => d >= todayISO()) || dates[dates.length - 1];
+}
+
+function seriesOver(rec) {
+  if (!rec.recurrence || rec.recurrence.freq === "none") return false;
+  const dates = occurrenceDates(rec);
+  return dates[dates.length - 1] < todayISO();
+}
+
+const FREQ_NOUN = { daily: "day", weekly: "week", monthly: "month" };
+
+function recurrencePhrase(rec) {
+  const r = rec.recurrence;
+  if (!r || r.freq === "none") return "";
+  const base = r.interval === 1
+    ? `Repeats ${r.freq}`
+    : `Repeats every ${r.interval} ${FREQ_NOUN[r.freq]}s`;
+  return r.until ? `${base} until ${fmtDate(r.until, { month: "short", day: "numeric" })}` : base;
+}
+
+/* Occurrence list for detail views: the next few instances (or the last
+   few of a finished series) with converted local times. */
+function occurrencesHTML(rec) {
+  if (!rec.recurrence || rec.recurrence.freq === "none") return "";
+  const dates = occurrenceDates(rec);
+  const shown = seriesOver(rec) ? dates.slice(-6)
+    : dates.filter(d => d >= nextOccurrence(rec)).slice(0, 6);
+  const items = shown.map(d => `
+    <li>${fmtDate(d, { weekday: "short", month: "short", day: "numeric" })}${occTimeLabel(rec, d)}</li>`).join("");
+  return `
+    <div class="occur-box">
+      <div class="occur-title">↻ ${recurrencePhrase(rec)}</div>
+      <ul class="occur-list">${items}</ul>
+    </div>`;
+}
+
+function occTimeLabel(rec, dateStr) {
+  const w = eventWhen(rec, dateStr);
+  if (w == null) return "";
+  const end = rec.duration ? `–${fmtClock(w + rec.duration * 60000)}` : "";
+  return ` · ${fmtClock(w)}${end}`;
 }
 
 function dayHint(pt) {
   if (pt.status === "active") return '<span class="pl-hint">Active</span>';
   if (pt.status === "archived") return "";
-  const days = Math.round((new Date(pt.date + "T00:00:00") - new Date(todayISO() + "T00:00:00")) / 86400000);
+  const days = daysUntil(nextOccurrence(pt));
+  if (seriesOver(pt)) return '<span class="pl-hint">Ended</span>';
   if (days < 0) return '<span class="pl-hint overdue">Overdue</span>';
+  if (days === 0) return '<span class="pl-hint">Today</span>';
   if (days <= 2) return `<span class="pl-hint">In ${days}d</span>`;
   return "";
 }
 
+function daysUntil(dateStr) {
+  return Math.round((new Date(dateStr + "T00:00:00") - new Date(todayISO() + "T00:00:00")) / 86400000);
+}
+
 function meetingHint(m) {
-  const days = Math.round((new Date(m.date + "T00:00:00") - new Date(todayISO() + "T00:00:00")) / 86400000);
+  const days = daysUntil(nextOccurrence(m));
+  if (seriesOver(m)) return '<span class="pl-hint">Ended</span>';
   if (days < 0) return '<span class="pl-hint">Past</span>';
   if (days === 0) return '<span class="pl-hint">Today</span>';
   if (days <= 2) return `<span class="pl-hint">In ${days}d</span>`;
   return "";
+}
+
+/* Small "↻ weekly until Jan 5" style marker for sidebar cards. */
+function recurringBadge(rec) {
+  const r = rec.recurrence;
+  if (!r || r.freq === "none") return "";
+  const short = r.interval === 1 ? r.freq : `${r.interval}× ${r.freq}`;
+  return `<span class="pl-hint">↻ ${short}${r.until ? ` → ${fmtDate(r.until, { month: "short", day: "numeric" })}` : ""}</span>`;
 }
 
 /* ---------- Sidebar ---------- */
@@ -337,19 +456,21 @@ function playtestsSidebarHTML() {
   for (const [label, status] of groups) {
     const pts = state.playtests
       .filter(p => p.status === status)
-      .sort((a, b) => a.date.localeCompare(b.date) || a.created - b.created);
+      .sort((a, b) => nextOccurrence(a).localeCompare(nextOccurrence(b)) || a.created - b.created);
     if (!pts.length) continue;
     list += `<div class="pl-group">${label}</div>`;
     for (const pt of pts) {
       const done = pt.checklist.filter(i => i.done).length;
       const issues = issuesOf(pt.id);
+      const nd = nextOccurrence(pt);
       list += `
         <button class="pl-card${pt.id === state.selected ? " selected" : ""}"
                 type="button" data-action="select" data-id="${pt.id}">
           <span class="pl-name">${esc(pt.name)}</span>
           <span class="pl-meta">
-            ${fmtDate(pt.date, { month: "short", day: "numeric" })}${eventTimeShort(pt) ? ` · ${eventTimeShort(pt)}` : ""}
+            ${fmtDate(nd, { month: "short", day: "numeric" })}${eventTimeShort(pt, nd) ? ` · ${eventTimeShort(pt, nd)}` : ""}
             ${dayHint(pt)}
+            ${recurringBadge(pt)}
             <span class="pl-hint">${done}/${pt.checklist.length} · ${issues.length} issue${issues.length === 1 ? "" : "s"}</span>
           </span>
         </button>`;
@@ -366,17 +487,18 @@ function playtestsSidebarHTML() {
 function meetingsSidebarHTML() {
   const sorted = state.meetings
     .slice()
-    .sort((a, b) => a.date.localeCompare(b.date) || a.created - b.created);
+    .sort((a, b) => nextOccurrence(a).localeCompare(nextOccurrence(b)) || a.created - b.created);
   const today = todayISO();
-  const upcoming = sorted.filter(m => m.date >= today);
-  const past = sorted.filter(m => m.date < today).reverse();
+  const upcoming = sorted.filter(m => nextOccurrence(m) >= today);
+  const past = sorted.filter(m => nextOccurrence(m) < today).reverse();
   const card = m => `
     <button class="pl-card${m.id === state.selectedMeeting ? " selected" : ""}"
             type="button" data-action="select-meeting" data-id="${m.id}">
       <span class="pl-name">${esc(m.title)}</span>
       <span class="pl-meta">
-        ${fmtDate(m.date, { month: "short", day: "numeric" })}${eventTimeShort(m) ? ` · ${eventTimeShort(m)}` : ""}
+        ${fmtDate(nextOccurrence(m), { month: "short", day: "numeric" })}${eventTimeShort(m, nextOccurrence(m)) ? ` · ${eventTimeShort(m, nextOccurrence(m))}` : ""}
         ${meetingHint(m)}
+        ${recurringBadge(m)}
         <span class="pl-hint">${m.topics.filter(t => t.done).length}/${m.topics.length} topics</span>
       </span>
     </button>`;
@@ -488,10 +610,11 @@ function playtestDetailHTML() {
         </div>
       </div>
       <div class="dt-sub">
-        <span>Playtest date: <strong style="color:var(--text)">${fmtDate(pt.date)}${eventTimeFull(pt) ? ` · ${eventTimeFull(pt)}` : ""}</strong></span>
+        <span>${pt.recurrence.freq !== "none" ? "Next session" : "Playtest date"}: <strong style="color:var(--text)">${fmtDate(nextOccurrence(pt))}${eventTimeFull(pt, nextOccurrence(pt)) ? ` · ${eventTimeFull(pt, nextOccurrence(pt))}` : ""}</strong></span>
         <span>Checklist: ${done}/${pt.checklist.length} passed (${pct}%)</span>
         <span>Logged issues: ${issues.length}</span>
       </div>
+      ${occurrencesHTML(pt)}
     </div>
     <div class="tab-body">${checklistHTML(pt, pct)}</div>`;
 }
@@ -542,10 +665,11 @@ function meetingsDetailHTML() {
         </div>
       </div>
       <div class="dt-sub">
-        <span>Meeting date: <strong style="color:var(--text)">${fmtDate(m.date)}${eventTimeFull(m) ? ` · ${eventTimeFull(m)}` : ""}</strong></span>
+        <span>${m.recurrence.freq !== "none" ? "Next session" : "Meeting date"}: <strong style="color:var(--text)">${fmtDate(nextOccurrence(m))}${eventTimeFull(m, nextOccurrence(m)) ? ` · ${eventTimeFull(m, nextOccurrence(m))}` : ""}</strong></span>
         <span>${meetingHint(m)}</span>
         <span>Topics discussed: ${done}/${m.topics.length}${m.topics.length ? ` (${pct}%)` : ""}</span>
       </div>
+      ${occurrencesHTML(m)}
     </div>
     <div class="tab-body">
       ${m.topics.length ? `<div class="progress"><div class="progress-fill" style="width:${pct}%"></div></div>` : ""}
@@ -709,6 +833,38 @@ function openDialog(html) {
   modalRoot.hidden = false;
 }
 
+const REPEAT_CHOICES = [
+  ["none", "Does not repeat"], ["daily", "Daily"], ["weekly", "Weekly"], ["monthly", "Monthly"],
+];
+
+/* Repeat/interval/until/duration row shared by the playtest and meeting
+   modals; names are fixed so formHandlers can read them uniformly. */
+function recurrenceFieldsHtml(prefix, rec, duration) {
+  const r = rec || { freq: "none", interval: 1, until: "" };
+  return `
+      <div class="field-row">
+        <div class="field">
+          <label for="${prefix}-repeat">Repeat</label>
+          <select id="${prefix}-repeat" name="repeat">
+            ${REPEAT_CHOICES.map(([v, l]) => `<option value="${v}"${r.freq === v ? " selected" : ""}>${l}</option>`).join("")}
+          </select>
+        </div>
+        <div class="field">
+          <label for="${prefix}-interval">Every N</label>
+          <input id="${prefix}-interval" name="interval" type="number" min="1" max="60" step="1" value="${r.interval}">
+        </div>
+        <div class="field">
+          <label for="${prefix}-until">Series ends (optional)</label>
+          <input id="${prefix}-until" name="until" type="date" value="${r.until}">
+        </div>
+        <div class="field">
+          <label for="${prefix}-duration">Duration min (optional)</label>
+          <input id="${prefix}-duration" name="duration" type="number" min="0" max="1440" step="5"
+                 placeholder="e.g. 90" value="${duration || ""}">
+        </div>
+      </div>`;
+}
+
 function playtestModal(pt) {
   const editing = !!pt;
   openDialog(`
@@ -743,6 +899,7 @@ function playtestModal(pt) {
         </div>
       </div>
       <p class="dialog-hint">Times are stored as set and always shown converted to your zone (${esc(localZone())}).</p>
+      ${recurrenceFieldsHtml("pt", editing ? pt.recurrence : null, editing ? pt.duration : 0)}
       <div class="dialog-actions">
         <button type="button" class="btn" data-action="close-modal">Cancel</button>
         <button type="submit" class="btn btn-accent">${editing ? "Save" : "Create"}</button>
@@ -777,6 +934,7 @@ function meetingModal(m) {
         </div>
       </div>
       <p class="dialog-hint">Times are stored as set and always shown converted to your zone (${esc(localZone())}).</p>
+      ${recurrenceFieldsHtml("mt", editing ? m.recurrence : null, editing ? m.duration : 0)}
       <div class="field">
         <label for="mt-topics">Topics (one per line)</label>
         <textarea id="mt-topics" name="topics" rows="4"
@@ -1366,6 +1524,8 @@ const formHandlers = {
     const date = String(fd.get("date"));
     const time = TIME_RE.test(String(fd.get("time"))) ? String(fd.get("time")) : "";
     const tz = validZone(String(fd.get("tz"))) ? String(fd.get("tz")) : "";
+    const recurrence = normalizeRecurrence({ freq: String(fd.get("repeat")), interval: Number(fd.get("interval")), until: String(fd.get("until")) });
+    const duration = normalizeDuration(fd.get("duration"));
     const lines = String(fd.get("topics")).split("\n").map(t => t.trim()).filter(Boolean);
     if (!title || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return;
     const editing = mtById(modalRoot.__editMeetingId || "");
@@ -1375,6 +1535,8 @@ const formHandlers = {
       editing.date = date;
       editing.time = time;
       editing.tz = time ? tz : "";
+      editing.recurrence = recurrence;
+      editing.duration = duration;
       editing.topics = lines.map(text => {
         const hit = editing.topics.find(t => !used.has(t.id)
           && t.text.toLowerCase() === text.toLowerCase());
@@ -1382,7 +1544,7 @@ const formHandlers = {
         return normalizeTopic({ text });
       });
     } else {
-      const fresh = normalizeMeeting({ id: uid(), title, date, time, tz: time ? tz : "", topics: lines, created: Date.now() });
+      const fresh = normalizeMeeting({ id: uid(), title, date, time, tz: time ? tz : "", duration, recurrence, topics: lines, created: Date.now() });
       state.meetings.push(fresh);
       state.selectedMeeting = fresh.id;
       ui.view = "meetings";
@@ -1420,6 +1582,8 @@ const formHandlers = {
     const status = String(fd.get("status"));
     const time = TIME_RE.test(String(fd.get("time"))) ? String(fd.get("time")) : "";
     const tz = validZone(String(fd.get("tz"))) ? String(fd.get("tz")) : "";
+    const recurrence = normalizeRecurrence({ freq: String(fd.get("repeat")), interval: Number(fd.get("interval")), until: String(fd.get("until")) });
+    const duration = normalizeDuration(fd.get("duration"));
     if (!name || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return;
     const editing = byId(modalRoot.__editId || "");
     if (editing) {
@@ -1428,8 +1592,10 @@ const formHandlers = {
       editing.status = status;
       editing.time = time;
       editing.tz = time ? tz : "";
+      editing.recurrence = recurrence;
+      editing.duration = duration;
     } else {
-      const fresh = normalizePlaytest({ id: uid(), name, date, status, time, tz: time ? tz : "", created: Date.now() });
+      const fresh = normalizePlaytest({ id: uid(), name, date, status, time, tz: time ? tz : "", duration, recurrence, created: Date.now() });
       state.playtests.push(fresh);
       state.selected = fresh.id;
       ui.view = "playtests";
