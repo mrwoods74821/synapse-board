@@ -77,24 +77,10 @@ header {
   gap: 12px;
 }
 
-.brand-divider {
-  width: 1px;
-  height: 18px;
-  background: var(--line);
-}
-
-.brand-sub {
-  font-size: 13px;
-  letter-spacing: 0.02em;
-  color: var(--text-dim);
-}
-
 .brand-logo {
   display: block;
   height: 30px;
   width: auto;
-  /* Keep the project logo just under the wordmark in contrast. */
-  opacity: 0.78;
 }
 
 .badge {
