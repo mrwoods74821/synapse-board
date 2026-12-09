@@ -1,6 +1,7 @@
 # synapse-board: Plan
 
-> Current milestone: auto-archive shipped; awaiting Elijah's next board feature.
+> Current milestone: meeting recordings + auto-transcripts and a never-delete
+> data model shipped; awaiting Elijah's next board feature.
 > Updated 2026-12-09. Linked: `VISION.md` (scope), `AGENTS.md` (conventions).
 
 ## 1. Current milestone
@@ -22,7 +23,9 @@ The board's core feature set (playtests, issues, suggestions, labels, export/imp
 | 9 | Meeting docs and live state | Link documents (any http/https URL) to meetings; a timed meeting becomes Active at its start time; with a duration it closes when the duration elapses, with no duration it stays Active until End meeting records the occurrence date (`manualEndedDates`) | Browser checks pass: doc add/delete round-trip with scheme auto-fill, Active chip at start time, duration window respected, End meeting deactivates and moves to Past, state survives reload |
 | 10 | Manual meeting status | Auto / Active / Archived segmented control in the meeting header plus a Status field in the meeting dialog, mirroring playtests; manual choices persist through the sweep, End meeting releases an Active meeting back to automatic handling, rescheduling an archived meeting returns it to Auto | Browser checks pass: pin Active survives reload on an expired meeting, pin Archived survives reload on a future meeting, End clears Active, dialog preselects and changes status, zero console errors |
 | 11 | Plain agenda topics | Meeting topics and talking points are a plain list, not a checklist: no topic/point checkboxes, no discussed counts or progress bar; add, rename, delete, talking-point nesting, and drag-reorder stay | Browser checks pass: zero checkboxes inside the meeting agenda, card shows "N topics", legacy discussed flags dropped on load without breaking rows, drag-reorder still works |
-| 12 | Next feature | To be set by Elijah | TBD |
+| 12 | Never-delete data model | Trash is permanent (no purge, no Delete now / Empty trash, no 3-hour sweep); recordings added as a trashable kind; Import JSON merges into current state (union by id, labels unioned, trash deduped) instead of replacing | Browser checks pass: no purge/empty controls in the trash dialog, delete round-trips across all five kinds, merge import keeps existing records and adds new ones |
+| 13 | Meeting recordings + transcripts | Attach audio/video to a meeting (stored in IndexedDB); a Transcription dialog holds the gateway URL/key/models; ASR + an LLM produce a transcript split into auto-titled sections that break when the topic changes, each line timestamped, click-to-seek, and downloadable as a Word .docx | Browser E2E passes: a real WAV uploads, transcribes against the LAN gateway into titled sections (e.g. "Autosave checkpoints", "Multiplayer roadmap"), persists across reload via IndexedDB, seek and delete/restore work; Download .docx exports the transcript (output identifies as "Microsoft Word 2007+", all ZIP CRCs pass, every XML part well-formed); `node --test` 12/12 |
+| 14 | Next feature | To be set by Elijah | TBD |
 
 ## 3. Next tasks
 
@@ -46,8 +49,14 @@ The board's core feature set (playtests, issues, suggestions, labels, export/imp
   - **Acceptance**: Auto / Active / Archived segment in the meeting header and a Status field in the dialog; Active pins ● Active (even past its window), Archived pins Past with an Archived hint, both survive boot and 60-second sweeps; End meeting releases a pinned Active meeting to automatic handling and marks the occurrence ended; rescheduling an archived meeting flips it back to Auto; verified in the browser and by ad-hoc checks (27 assertions) 2026-12-09
 - [x] Make meeting topics a plain agenda list instead of a checklist (milestone 11)
   - **Acceptance**: no checkboxes on topics or talking points, no discussed count or progress bar; sidebar card shows "N topics"; legacy `done` flags are dropped on load; add/rename/delete/nesting/drag-reorder unaffected; verified in the browser and by ad-hoc checks 2026-12-09
-- [ ] Get Elijah's next board feature and write it into this file as milestone 12 tasks (milestone 12)
-  - **Acceptance**: milestone 12 rows carry observable Done-when criteria
+- [x] Make the data model never-delete: permanent Trash + merge import (milestone 2026-12-09 request)
+  - **Acceptance**: no purge / Delete now / Empty trash anywhere in the Trash dialog and no time-based sweep; all five record kinds (playtest, meeting, report, suggestion, recording) round-trip through Trash; Import JSON adds new records and updates same-id records without discarding current data; verified in the browser 2026-12-09
+- [x] Add meeting recordings with automatic structured transcripts (milestone 13)
+  - **Acceptance**: attach audio/video to a meeting; it transcribes via a user-configured OpenAI-compatible gateway into sections that carry auto-generated titles and split when the conversation's topic changes; each line is timestamped with a click-to-seek control and speaker label; media + transcript persist in IndexedDB across reload; gateway key is kept out of Export JSON; verified end-to-end in the browser against the LAN gateway (a 25 s clip split into Opening / Autosave checkpoints / Multiplayer roadmap) with `node --test` 12/12 2026-12-09
+- [x] Download a transcript as a Word .docx (milestone 13 follow-up)
+  - **Acceptance**: the Transcript panel shows a "Download .docx" button that exports the titled sections (heading per section, timestamped speaker lines) with no third-party library; the produced file identifies as "Microsoft Word 2007+", every ZIP CRC verifies, and all XML parts parse; clicking it in the browser downloads `<meeting>-transcript.docx`; `node --test` covers the builder 12/12 2026-12-09
+- [ ] Get Elijah's next board feature and write it into this file as milestone 14 tasks (milestone 14)
+  - **Acceptance**: milestone 14 rows carry observable Done-when criteria
 
 ## 4. Decisions
 

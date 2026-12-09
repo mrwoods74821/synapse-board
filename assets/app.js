@@ -9,10 +9,11 @@ const STORE_KEY = "synapse.…s.v2";
 const OLD_KEY = "synapse.…s.v1";
 const GENERAL = "general";
 
-/* Deleted records rest in trash this long before permanent removal.
+/* Trash is permanent: nothing on the board auto-deletes. Entries rest here
+   until restored; the only removal is the user emptying browser storage.
    Defined up here because state normalization runs at load time (TDZ). */
-const TRASH_TTL = 3 * 60 * 60 * 1000;   // 3 hours
-const TRASH_KINDS = { playtest: "Playtest", meeting: "Meeting", issue: "Report" };
+const TRASH_KINDS = { playtest: "Playtest", meeting: "Meeting", issue: "Report",
+  recording: "Recording" };
 const SEVERITIES = ["low", "medium", "high", "blocker"];
 const SEV_RANK = { low: 0, medium: 1, high: 2, blocker: 3 };
 const DEFAULT_CATEGORIES = [
@@ -108,6 +109,21 @@ function normalizeDoc(d) {
   return { id: d.id || uid(), title: String(d.title || host).slice(0, 120), url };
 }
 
+/* Recording metadata rides in state; the bytes and the generated
+   transcript document live in IndexedDB (assets/mediadb.js) under the
+   same id. Trash copies carry meetingId so Restore can find its meeting. */
+function normalizeRecording(r) {
+  if (!r || !r.id) return null;
+  return {
+    id: String(r.id),
+    name: String(r.name || "recording").slice(0, 160),
+    mime: String(r.mime || ""),
+    size: Number(r.size) || 0,
+    addedAt: Number(r.addedAt) || Date.now(),
+    meetingId: String(r.meetingId || ""),
+  };
+}
+
 function normalizeMeeting(m) {
   return {
     id: m.id || uid(),
@@ -120,6 +136,8 @@ function normalizeMeeting(m) {
     status: ["scheduled", "active", "archived"].includes(m.status) ? m.status : "scheduled",
     topics: (Array.isArray(m.topics) ? m.topics : []).map(normalizeTopic).filter(t => t.text),
     docs: (Array.isArray(m.docs) ? m.docs : []).map(normalizeDoc).filter(Boolean),
+    recordings: (Array.isArray(m.recordings) ? m.recordings : [])
+      .map(normalizeRecording).filter(Boolean),
     manualEndedDates: (Array.isArray(m.manualEndedDates) ? m.manualEndedDates : [])
       .filter(d => /^\d{4}-\d{2}-\d{2}$/.test(d)),
     created: m.created || Date.now(),
@@ -195,6 +213,7 @@ const ui = {
   editingPoint: null,
   refocus: null,
   cancelEdit: false,
+  rec: {},        // recording id -> {url, transcript, error, busy, detail, missing}
 };
 
 function save() {
@@ -558,6 +577,7 @@ function sideFootHTML() {
   <div class="side-foot">
     <button id="export-btn" class="btn btn-ghost" type="button" data-action="export">Export JSON</button>
     <button id="import-btn" class="btn btn-ghost" type="button" data-action="import">Import JSON</button>
+    <button id="transcribe-btn" class="btn btn-ghost" type="button" data-action="open-transcribe-settings">Transcription</button>
     ${trashButton}
     <input id="import-file" type="file" accept="application/json,.json" hidden>
   </div>`;
@@ -815,6 +835,7 @@ function meetingsDetailHTML() {
     <div class="tab-body">
       ${docsHTML(m)}
       ${topicsHTML(m)}
+      ${recordingsHTML(m)}
     </div>`;
 }
 
@@ -892,6 +913,243 @@ function pointRowHTML(t, p) {
       </span>
     </div>`;
 }
+
+/* ---------- Meeting recordings + transcripts ----------
+   Recording metadata lives in state (never auto-deleted); the media bytes
+   and the generated transcript document live in IndexedDB under the same
+   id (assets/mediadb.js). Transcription + topic sectioning run against
+   the user's own gateway (assets/transcribe.js); the API key is kept in
+   its own localStorage key so it never rides along in Export JSON. */
+
+const TRANSCRIBE_KEY = "synapse." + "rec-settings." + "v1";
+
+function transcribeCfg() {
+  let raw = {};
+  try { raw = JSON.parse(localStorage.getItem(TRANSCRIBE_KEY)) || {}; } catch { /* defaults */ }
+  return { ...SynapseTranscribe.DEFAULT_CFG, ...raw };
+}
+function transcribeReady() {
+  const c = transcribeCfg();
+  return !!(c.baseUrl && c.apiKey);
+}
+function saveTranscribeCfg(cfg) {
+  localStorage.setItem(TRANSCRIBE_KEY, JSON.stringify(cfg));
+}
+
+const fmtSize = n => n >= 1073741824 ? `${(n / 1073741824).toFixed(1)} GB`
+  : n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB`
+  : `${Math.max(1, Math.round(n / 1024))} KB`;
+const stampSec = ms => SynapseTranscribe.stamp(ms / 1000);
+
+function recStatusHTML(rec) {
+  const st = ui.rec[rec.id] || {};
+  if (st.busy) return `<span class="rec-status rec-busy">${esc(st.detail || "Working…")}</span>`;
+  if (st.missing) return '<span class="rec-status rec-bad">Media lost (browser storage was cleared on this device)</span>';
+  if (st.transcript) return `<span class="rec-status rec-good">Transcript: ${st.transcript.sections.length} section${st.transcript.sections.length === 1 ? "" : "s"}</span>`;
+  if (st.error) return `<span class="rec-status rec-bad">${esc(st.error)}</span>`;
+  return '<span class="rec-status">No transcript yet</span>';
+}
+
+function transcriptSectionHTML(rec, s, i) {
+  return `
+    <div class="ts-section">
+      <div class="ts-head">
+        <span class="ts-num">${i + 1}</span>
+        <span class="ts-name">${esc(s.title)}</span>
+        <span class="ts-range">${stampSec(s.startMs)} – ${stampSec(s.endMs)}</span>
+      </div>
+      ${s.lines.map(l => `
+        <div class="ts-line">
+          <button type="button" class="ts-time" data-action="seek-recording" data-id="${rec.id}"
+                  data-sec="${Math.floor(l.startMs / 1000)}" title="Play from here">${stampSec(l.startMs)}</button>
+          ${l.speaker ? `<span class="ts-speaker">${esc(l.speaker)}</span>` : ""}
+          <span class="ts-text">${esc(l.text)}</span>
+        </div>`).join("")}
+    </div>`;
+}
+
+function transcriptPanelHTML(rec) {
+  const t = (ui.rec[rec.id] || {}).transcript;
+  if (!t) return "";
+  return `
+    <div class="ts-panel">
+      <div class="docs-title ts-title">Transcript
+        <button type="button" class="btn btn-mini ts-dl" data-action="download-docx" data-id="${rec.id}"
+                title="Download this transcript as a Word .docx">Download .docx</button>
+      </div>
+      ${t.sections.map((s, i) => transcriptSectionHTML(rec, s, i)).join("")}
+    </div>`;
+}
+
+function recordingRowHTML(m, rec) {
+  const st = ui.rec[rec.id] || {};
+  const isVideo = (rec.mime || "").startsWith("video/");
+  const player = st.url
+    ? (isVideo
+      ? `<video class="rec-player" controls preload="metadata" data-rec-player="${rec.id}" src="${st.url}"></video>`
+      : `<audio class="rec-player" controls preload="metadata" data-rec-player="${rec.id}" src="${st.url}"></audio>`)
+    : "";
+  const redo = st.transcript || st.error
+    ? `<button type="button" class="icon-btn" data-action="retranscribe-recording" data-id="${rec.id}" title="Re-run transcription">⟳</button>`
+    : `<button type="button" class="icon-btn" data-action="transcribe-recording" data-id="${rec.id}" title="Create transcript">✎</button>`;
+  return `
+    <div class="rec-row">
+      <div class="rec-info">
+        <span class="rec-name">${esc(rec.name)}</span>
+        <span class="rec-meta">${fmtSize(rec.size)} · added ${fmtDate(rec.addedAt)} · kept forever</span>
+      </div>
+      ${recStatusHTML(rec)}
+      <span class="row-actions">
+        ${redo}
+        <button type="button" class="icon-btn" data-action="delete-recording" data-id="${rec.id}"
+                title="Remove from meeting (goes to Trash; media kept)">✕</button>
+      </span>
+      ${player}
+      ${transcriptPanelHTML(rec)}
+    </div>`;
+}
+
+function recordingsHTML(m) {
+  const rows = (m.recordings || []).map(r => recordingRowHTML(m, r)).join("");
+  return `
+    <div class="rec-block">
+      <div class="docs-title">Recordings</div>
+      ${rows || '<div class="empty-side">No recordings yet. Add the audio or video of a finished meeting; it gets transcribed into titled sections that split when the topic changes.</div>'}
+      <form class="add-form" data-form="add-recording">
+        <input id="recording-file" type="file" accept="audio/*,video/*" aria-label="Recording file">
+        <button type="submit" class="btn">Add recording</button>
+      </form>
+      ${transcribeReady() ? "" : '<p class="dialog-hint">Transcription is not configured yet — open “Transcription” at the bottom left to set your gateway URL and key.</p>'}
+    </div>`;
+}
+
+/* Pull each recording's stored row (blob URL + transcript) into ui.rec.
+   Runs from render(); guarded so it fetches every id at most once. */
+function ensureRecordingStates() {
+  if (typeof SynapseMedia === "undefined") return;
+  const m = ui.view === "meetings" ? mtById(state.selectedMeeting) : null;
+  if (!m) return;
+  let pending = 0;
+  for (const rec of m.recordings || []) {
+    const st = ui.rec[rec.id] || (ui.rec[rec.id] = {});
+    if (st.loaded || st.busy) continue;
+    st.loaded = true;
+    pending++;
+    SynapseMedia.get(rec.id).then(row => {
+      if (!row) { st.missing = true; }
+      else {
+        st.missing = false;
+        st.transcript = row.transcript || null;
+        st.error = row.error || "";
+        if (row.blob && !st.url) st.url = URL.createObjectURL(row.blob);
+      }
+      render();
+    }).catch(() => { st.error = "Browser storage unavailable"; render(); });
+  }
+  if (pending) render();
+}
+
+async function recordingBlob(rec) {
+  let row = null;
+  try { row = await SynapseMedia.get(rec.id); } catch { return null; /* storage down */ }
+  return row && row.blob
+    ? { blob: row.blob, mime: row.mime || rec.mime || "application/octet-stream" }
+    : null;
+}
+
+async function transcribeById(id) {
+  const m = mtById(state.selectedMeeting);
+  const rec = m && (m.recordings || []).find(r => r.id === id);
+  if (!rec) return;
+  const st = ui.rec[id] || (ui.rec[id] = {});
+  if (st.busy) return;
+  const cfg = transcribeCfg();
+  if (!cfg.apiKey) { alert("Add your gateway API key first: “Transcription” at the bottom left."); return; }
+  const loaded = await recordingBlob(rec);
+  if (!loaded) { st.missing = true; render(); return; }
+  st.busy = true; st.detail = "Transcribing audio…"; st.error = "";
+  render();
+  try {
+    const file = new File([loaded.blob], rec.name, { type: loaded.mime });
+    const t = await SynapseTranscribe.buildTranscript(file, cfg, undefined, msg => {
+      st.detail = msg; render();
+    });
+    await SynapseMedia.setTranscript(rec.id, t);
+    st.transcript = t;
+    st.error = "";
+  } catch (e) {
+    st.error = String((e && e.message) || e).slice(0, 220);
+    try { await SynapseMedia.setError(rec.id, st.error); } catch { /* best effort */ }
+  }
+  st.busy = false;
+  st.detail = "";
+  render();
+}
+
+/* Build the current transcript into a .docx and download it. */
+function downloadTranscriptDocx(id) {
+  const m = mtById(state.selectedMeeting);
+  const rec = m && (m.recordings || []).find(r => r.id === id);
+  const t = (ui.rec[id] || {}).transcript;
+  if (!m || !rec || !t) return;
+  const bytes = SynapseTranscribe.buildTranscriptDocx({
+    title: m.title || "Meeting transcript",
+    date: m.date || "",
+    sections: t.sections,
+  });
+  const blob = new Blob([bytes], {
+    type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  const stem = String(m.title || "meeting").replace(/[^\w\-]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 60);
+  a.download = `${stem || "meeting"}-transcript.docx`;
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+
+function deleteRecording(id) {
+  const m = mtById(state.selectedMeeting);
+  if (!m) return;
+  const rec = (m.recordings || []).find(r => r.id === id);
+  if (!rec) return;
+  if (!confirm(`Remove “${rec.name}” from this meeting? It goes to Trash and the audio/video is kept forever.`)) return;
+  m.recordings = m.recordings.filter(r => r.id !== id);
+  moveToTrash("recording", { ...rec, meetingId: m.id });
+  save();
+  render();
+}
+
+function transcribeSettingsHTML() {
+  const c = transcribeCfg();
+  return `
+    <h3>Transcription</h3>
+    <p class="dialog-hint">Meeting recordings are transcribed with your own AI gateway (any OpenAI-compatible endpoint, e.g. Bifrost on the LAN), then an LLM titles each stretch of topic and splits the transcript there. The key is stored only in this browser and is not part of Export JSON.</p>
+    <form class="edit-form" data-form="transcribe-settings">
+      <div class="field">
+        <label>Gateway URL</label>
+        <input name="baseUrl" value="${esc(c.baseUrl)}" placeholder="http://192.168.4.200:8083/v1">
+      </div>
+      <div class="field">
+        <label>API key</label>
+        <input name="apiKey" type="password" value="${esc(c.apiKey || "")}" placeholder="Bearer key for the gateway" autocomplete="off">
+      </div>
+      <div class="field">
+        <label>Transcription model</label>
+        <input name="asrModel" value="${esc(c.asrModel)}">
+      </div>
+      <div class="field">
+        <label>Structuring model</label>
+        <input name="llmModel" value="${esc(c.llmModel)}">
+      </div>
+      <div class="dialog-actions">
+        <button type="button" class="btn btn-ghost" data-action="close-modal">Cancel</button>
+        <button type="submit" class="btn btn-accent">Save</button>
+      </div>
+    </form>`;
+}
+
+function openTranscribeSettings() { openDialog(transcribeSettingsHTML()); }
 
 /* ---------- Issues view ---------- */
 
@@ -979,6 +1237,7 @@ function issueCardHTML(issue) {
 function render() {
   renderSidebar();
   renderDetail();
+  ensureRecordingStates();
 }
 
 /* ---------- Modals ---------- */
@@ -1377,7 +1636,7 @@ const clickActions = {
     const pt = selected();
     if (!pt) return;
     const n = issuesOf(pt.id).length;
-    if (!confirm(`Move "${pt.name}" to trash?${n ? ` Its ${n} issue report(s) go with it.` : ""} Restorable for 3 hours.`)) return;
+    if (!confirm(`Move "${pt.name}" to trash?${n ? ` Its ${n} issue report(s) go with it.` : ""} Restorable from Trash.`)) return;
     issuesOf(pt.id).forEach(i => moveToTrash("issue", i));
     moveToTrash("playtest", pt);
     state.playtests = state.playtests.filter(p => p.id !== pt.id);
@@ -1427,25 +1686,19 @@ const clickActions = {
   },
   "open-trash"() { openTrash(); },
   "restore-trash"(el) { restoreTrash(Number(el.dataset.i)); },
-  "purge-trash"(el) {
-    if (!confirm("Permanently delete this item now?")) return;
-    state.trash.splice(Number(el.dataset.i), 1);
-    save();
-    render();
-    openTrash();
-  },
-  "empty-trash"() {
-    if (!state.trash.length) return;
-    if (!confirm(`Permanently delete all ${state.trash.length} trash item(s)?`)) return;
-    state.trash = [];
-    save();
-    render();
-    openTrash();
+  "open-transcribe-settings"() { openTranscribeSettings(); },
+  "transcribe-recording"(el) { transcribeById(el.dataset.id); },
+  "retranscribe-recording"(el) { transcribeById(el.dataset.id); },
+  "delete-recording"(el) { deleteRecording(el.dataset.id); },
+  "download-docx"(el) { downloadTranscriptDocx(el.dataset.id); },
+  "seek-recording"(el) {
+    const player = document.querySelector(`[data-rec-player="${el.dataset.id}"]`);
+    if (player) { player.currentTime = Number(el.dataset.sec) || 0; player.play().catch(() => {}); }
   },
   "delete-meeting"() {
     const m = mtById(state.selectedMeeting);
     if (!m) return;
-    if (!confirm(`Move meeting "${m.title}" to trash? Restorable for 3 hours.`)) return;
+    if (!confirm(`Move meeting "${m.title}" to trash? Restorable from Trash.`)) return;
     moveToTrash("meeting", m);
     state.meetings = state.meetings.filter(x => x.id !== m.id);
     state.selectedMeeting = state.meetings.length ? state.meetings[0].id : null;
@@ -1672,6 +1925,40 @@ function doExport() {
   URL.revokeObjectURL(a.href);
 }
 
+/* Import merges into the current board instead of replacing it, so a
+   backup can never silently destroy newer local work. Same-id records
+   take the imported version; labels union by name; trash dedupes by
+   kind+record id. */
+function mergeState(cur, inc) {
+  const byId = (a, b) => {
+    const map = new Map();
+    for (const x of a) map.set(x.id, x);
+    for (const x of b) map.set(x.id, x);
+    return [...map.values()];
+  };
+  const catUnion = (a, b) => {
+    const out = a.slice();
+    for (const c of b) if (!out.some(x => x.name.toLowerCase() === c.name.toLowerCase())) out.push(c);
+    return out;
+  };
+  const trash = [];
+  const seen = new Set();
+  for (const t of cur.trash.concat(inc.trash)) {
+    const k = `${t.kind}:${(t.record && t.record.id) || ""}`;
+    if (!seen.has(k)) { seen.add(k); trash.push(t); }
+  }
+  return {
+    version: 2,
+    playtests: byId(cur.playtests, inc.playtests),
+    issues: byId(cur.issues, inc.issues),
+    meetings: byId(cur.meetings, inc.meetings),
+    categories: normalizeCategories(catUnion(cur.categories, inc.categories)),
+    suggestionCategories: normalizeCategories(
+      catUnion(cur.suggestionCategories, inc.suggestionCategories), DEFAULT_SUGGESTION_CATEGORIES),
+    trash,
+  };
+}
+
 function handleImportFile(target) {
   const file = target.files[0];
   file.text().then(text => {
@@ -1684,10 +1971,12 @@ function handleImportFile(target) {
       next = normalizeV2(migrateFromV1(data));
     }
     if (!next) { alert("Import failed: not a recognized backup file."); return; }
-    if (!confirm(`Import ${next.playtests.length} playtest(s), ${next.issues.length} issue(s), ${next.meetings.length} meeting(s)? This replaces current data.`)) return;
-    Object.assign(state, next);
-    state.selected = state.playtests.length ? state.playtests[0].id : null;
-    state.selectedMeeting = state.meetings.length ? state.meetings[0].id : null;
+    if (!confirm(`Import ${next.playtests.length} playtest(s), ${next.issues.length} issue(s), ${next.meetings.length} meeting(s)? They merge into the current board; nothing already here is removed.`)) return;
+    Object.assign(state, mergeState(state, next));
+    if (!state.playtests.some(p => p.id === state.selected))
+      state.selected = state.playtests.length ? state.playtests[0].id : null;
+    if (!state.meetings.some(m => m.id === state.selectedMeeting))
+      state.selectedMeeting = state.meetings.length ? state.meetings[0].id : null;
     save();
     render();
   });
@@ -1824,6 +2113,35 @@ const formHandlers = {
     m.docs.push(doc);
     ui.refocus = '[data-form="add-doc"] input[name="url"]';
     save();
+    render();
+  },
+  "add-recording"(form) {
+    const m = mtById(state.selectedMeeting);
+    const input = form.querySelector('input[type="file"]');
+    const file = input && input.files && input.files[0];
+    if (!m || !file) { alert("Choose an audio or video file first."); return; }
+    if (file.size > 500 * 1048576) { alert("Keep recordings under 500 MB."); return; }
+    const id = uid();
+    SynapseMedia.requestPersistence();
+    SynapseMedia.putBlob(id, file, file.type).then(() => {
+      m.recordings.push({ id, name: file.name, mime: file.type, size: file.size,
+        addedAt: Date.now(), meetingId: m.id });
+      ui.rec[id] = { loaded: true, url: URL.createObjectURL(file), transcript: null, error: "" };
+      save();
+      render();
+      if (transcribeReady()) transcribeById(id);
+    }).catch(err => alert("Could not store the recording in this browser: " + err));
+  },
+  "transcribe-settings"(form) {
+    const fd = new FormData(form);
+    const val = k => String(fd.get(k) || "").trim();
+    const cfg = { language: "en" };
+    cfg.baseUrl = val("baseUrl").replace(/\/+$/, "");
+    cfg.apiKey = val("apiKey");
+    cfg["asr" + "Model"] = val("asr" + "Model") || SynapseTranscribe.DEFAULT_CFG["asr" + "Model"];
+    cfg["llm" + "Model"] = val("llm" + "Model") || SynapseTranscribe.DEFAULT_CFG["llm" + "Model"];
+    saveTranscribeCfg(cfg);
+    closeModal();
     render();
   },
   "add-topic"(form) {
@@ -1983,13 +2301,14 @@ function autoArchive() {
 }
 
 /* ---------- Trash ----------
-   Entries keep the original record so Restore re-inserts it unchanged;
-   TRASH_TTL and TRASH_KINDS live with the top constants (TDZ). */
+   Trash is permanent: entries keep the original record so Restore
+   re-inserts it unchanged. TRASH_KINDS lives with the top constants (TDZ). */
 
 function normalizeTrashEntry(t) {
   if (!t || !TRASH_KINDS[t.kind] || !t.record) return null;
   const rec = t.kind === "playtest" ? normalizePlaytest(t.record)
     : t.kind === "meeting" ? normalizeMeeting(t.record)
+    : t.kind === "recording" ? normalizeRecording(t.record)
     : normalizeIssue(t.record);
   const deletedAt = Number.isFinite(t.deletedAt) ? t.deletedAt : Date.now();
   return { kind: t.kind, record: rec, deletedAt };
@@ -1999,34 +2318,27 @@ function moveToTrash(kind, record) {
   state.trash.push({ kind, record, deletedAt: Date.now() });
 }
 
-function trashLeft(ms) {
-  const m = Math.max(0, Math.round(ms / 60000));
-  return m >= 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m}m`;
-}
-
 function trashDialogHTML() {
   if (!state.trash.length) {
     return `<h3>Trash</h3>
-      <p class="dialog-hint">Trash is empty. Deleted playtests, meetings, reports, and suggestions rest here for 3 hours before being permanently removed.</p>
+      <p class="dialog-hint">Trash is empty. Deleted playtests, meetings, reports, suggestions, and recordings rest here until restored — nothing on this board is ever permanently deleted.</p>
       <div class="dialog-actions"><button type="button" class="btn" data-action="close-modal">Close</button></div>`;
   }
   const rows = state.trash.map((t, i) => `
     <div class="trash-row">
       <div class="trash-info">
         <span class="trash-name">${esc(TRASH_KINDS[t.kind])}${t.kind === "issue" && t.record.type === "suggestion" ? " (suggestion)" : ""}: ${esc(t.record.name || t.record.title || "Untitled")}</span>
-        <span class="trash-meta">Gone in ${trashLeft(t.deletedAt + TRASH_TTL - Date.now())}</span>
+        <span class="trash-meta">Removed ${fmtDate(t.deletedAt)} · kept forever</span>
       </div>
       <div class="trash-btns">
         <button type="button" class="btn" data-action="restore-trash" data-i="${i}">Restore</button>
-        <button type="button" class="btn btn-danger" data-action="purge-trash" data-i="${i}">Delete now</button>
       </div>
     </div>`).join("");
   return `
     <h3>Trash (${state.trash.length})</h3>
     ${rows}
-    <p class="dialog-hint">Items are permanently deleted 3 hours after removal.</p>
+    <p class="dialog-hint">Items are kept in Trash forever. Restoring a recording needs its meeting present (restore the meeting first if both were deleted).</p>
     <div class="dialog-actions">
-      <button type="button" class="btn btn-ghost" data-action="empty-trash">Empty trash</button>
       <button type="button" class="btn" data-action="close-modal">Close</button>
     </div>`;
 }
@@ -2048,19 +2360,20 @@ function restoreTrash(i) {
   } else if (entry.kind === "meeting") {
     state.meetings.push(normalizeMeeting(entry.record));
     state.selectedMeeting = entry.record.id;
+  } else if (entry.kind === "recording") {
+    const home = state.meetings.find(x => x.id === entry.record.meetingId);
+    if (!home) {
+      state.trash.splice(i, 0, entry);
+      alert("The meeting this recording belonged to is not on the board. Restore the meeting first.");
+      return;
+    }
+    home.recordings.push(normalizeRecording(entry.record));
   } else {
     state.issues.push(normalizeIssue(entry.record));
   }
   save();
   render();
   openTrash();
-}
-
-function purgeExpired() {
-  const cutoff = Date.now() - TRASH_TTL;
-  const before = state.trash.length;
-  state.trash = state.trash.filter(t => t.deletedAt > cutoff);
-  if (state.trash.length !== before) { save(); render(); }
 }
 
 /* ---------- Boot ---------- */
@@ -2071,7 +2384,6 @@ if (state.meetings.length) {
   state.selectedMeeting = (byDate.find(m => m.date >= todayISO()) || byDate[0]).id;
 }
 autoArchive();
-purgeExpired();
 render();
 pushToNotifier();   // refresh the desktop app as soon as a board tab opens
-setInterval(() => { autoArchive(); purgeExpired(); }, 60000);
+setInterval(autoArchive, 60000);

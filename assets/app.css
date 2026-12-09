@@ -1183,3 +1183,161 @@ select option {
 .docs-block .doc-add {
   margin-top: 8px;
 }
+
+/* ---------- Meeting recordings + transcripts ---------- */
+
+.rec-block {
+  margin: 14px 0 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line-soft);
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+.rec-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 0;
+  border-top: 1px solid var(--line-soft);
+}
+
+.rec-block .rec-row:first-of-type {
+  border-top: none;
+}
+
+.rec-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 200px;
+  flex: 1 1 260px;
+}
+
+.rec-name {
+  color: var(--text-bright);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.rec-meta {
+  font-size: 11px;
+  color: var(--text-dim);
+}
+
+.rec-status {
+  font-size: 11px;
+  color: var(--text-dim);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 3px 9px;
+  flex: none;
+}
+
+.rec-good { color: #98c379; border-color: #98c37955; }
+.rec-busy { color: #e5c07b; border-color: #e5c07b55; }
+.rec-bad  { color: #e06c75; border-color: #e06c7555; }
+
+.rec-player {
+  flex: 1 1 100%;
+  width: 100%;
+  max-height: 320px;
+  border-radius: 6px;
+  background: #000;
+}
+
+.ts-panel {
+  flex: 1 1 100%;
+  margin-top: 6px;
+}
+
+.ts-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ts-dl {
+  margin-left: auto;
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+.btn-mini {
+  padding: 3px 9px;
+  font-size: 11px;
+  border-radius: 5px;
+  white-space: nowrap;
+}
+
+.ts-section {
+  margin: 10px 0 0;
+}
+
+.ts-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 0;
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.ts-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  font-size: 10px;
+  color: var(--text-dim);
+  flex: none;
+}
+
+.ts-name {
+  color: var(--text-bright);
+  font-weight: 600;
+}
+
+.ts-range {
+  font-size: 11px;
+  color: var(--text-dim);
+  margin-left: auto;
+}
+
+.ts-line {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 2px 0;
+}
+
+.ts-time {
+  font: inherit;
+  font-size: 11px;
+  color: var(--text-dim);
+  background: none;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.ts-time:hover {
+  color: var(--text-bright);
+  text-decoration: underline;
+}
+
+.ts-speaker {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-dim);
+  flex: none;
+}
+
+.ts-text {
+  overflow-wrap: anywhere;
+}
