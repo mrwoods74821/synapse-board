@@ -2,6 +2,8 @@
 
 A personal Project Synapse Planner for coordinating meetings, playtests, issues, and suggestions.
 
+**Live site: <https://mrwoods74821.github.io/synapse-board/>** (GitHub Pages, deploys automatically on every push to `main`).
+
 - Playtest schedule: create playtests with dates, optional exact start times and zones, durations, and repeating series (daily/weekly/monthly with an end date), plus pass/fail checklists.
 - Meetings: schedule meetings with dates, exact times, and time zones, optionally repeating (daily/weekly/monthly, every N, until an end date) with per-session durations; plan each one with discussion topics, talking points, discussed/done checkboxes, drag-to-reorder topics, and covered-progress counts.
 - Issues: file bug reports anywhere in the game, inside or outside a playtest, with notes, pasted console errors, and screenshots. Suggestions take notes and screenshots only.
@@ -11,7 +13,10 @@ A personal Project Synapse Planner for coordinating meetings, playtests, issues,
 - Trash bin: deleting a playtest, meeting, report, or suggestion moves it to the Trash (sidebar button) instead of losing it. Restore or purge any time; items are permanently deleted 3 hours after removal. Restoring a playtest brings back the reports deleted with it.
 - Export/import JSON backups. The browser keeps all data locally.
 
-Status: active, single-user, local-only.
+Status: active, single-user. The site is hosted on GitHub Pages, but every
+board stays in the browser that created it (localStorage); publishing the
+site shares the code, not the data. Use Export/Import JSON to move a board
+between browsers.
 
 ## Installation
 
@@ -23,7 +28,9 @@ git clone https://github.com/mrwoods74821/synapse-board.git
 
 ## Usage
 
-Serve the board and open `http://localhost:8080`:
+Open the live site and start planning; there is nothing to log into.
+
+For local development, serve the checkout and open `http://localhost:8080`:
 
 ```bash
 python3 serve.py 8080
