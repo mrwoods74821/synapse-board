@@ -4,7 +4,7 @@ A personal Project Synapse Planner for coordinating meetings, playtests, issues,
 
 - Playtest schedule: create playtests with dates, optional exact start times and zones, durations, and repeating series (daily/weekly/monthly with an end date), plus pass/fail checklists.
 - Meetings: schedule meetings with dates, exact times, and time zones, optionally repeating (daily/weekly/monthly, every N, until an end date) with per-session durations; plan each one with discussion topics, talking points, discussed/done checkboxes, drag-to-reorder topics, and covered-progress counts.
-- Issues: file bug reports anywhere in the game, inside or outside a playtest, with notes, pasted console errors, and screenshots.
+- Issues: file bug reports anywhere in the game, inside or outside a playtest, with notes, pasted console errors, and screenshots. Suggestions take notes and screenshots only.
 - Suggestions: a dedicated inbox for ideas, filed the same way.
 - Auto-archive: once a playtest's or meeting's last occurrence (plus duration) has passed, the playtest moves to Archived and the meeting moves to Past marked "Ended". Moving a meeting back to a future date reopens it; playtests reopen via their status control.
 - Colored labels: name your own labels and pick their colors; the board ships fixed severity colors.

@@ -822,7 +822,7 @@ function issueCardHTML(issue) {
         <span class="chip category"${issue.category ? ` style="border-color:${catColor(issue.category)}; color:${catColor(issue.category)}"` : ""}>${esc(catName(issue.category))}</span>
         <span class="issue-title">${esc(issue.title)}</span>
         <span class="chip source">${esc(sourceName(issue.sourceId))}</span>
-        <span class="issue-meta">${fmtDate(issue.created, { month: "short", day: "numeric" })}${issue.images.length ? ` · ${issue.images.length} img` : ""}${issue.consoleLog ? " · console" : ""}</span>
+        <span class="issue-meta">${fmtDate(issue.created, { month: "short", day: "numeric" })}${issue.images.length ? ` · ${issue.images.length} img` : ""}${issue.type === "bug" && issue.consoleLog ? " · console" : ""}</span>
         <span>${open ? "▾" : "▸"}</span>
       </button>
       <div class="issue-body">
@@ -832,7 +832,7 @@ function issueCardHTML(issue) {
           <select class="inline-select" data-action="set-source" data-id="${issue.id}" aria-label="Source">${srcOpts}</select>
         </div>
         <div class="issue-notes${issue.notes ? "" : " empty"}">${issue.notes ? esc(issue.notes) : "No notes recorded."}</div>
-        ${issue.consoleLog ? `<pre class="issue-console"><code>${esc(issue.consoleLog)}</code></pre>` : ""}
+        ${issue.type === "bug" && issue.consoleLog ? `<pre class="issue-console"><code>${esc(issue.consoleLog)}</code></pre>` : ""}
         ${thumbs ? `<div class="thumb-grid">${thumbs}</div>` : ""}
         <div class="issue-actions">
           <button type="button" class="btn" data-action="edit-issue" data-id="${issue.id}">Edit</button>
@@ -1059,11 +1059,12 @@ function issueModal(defaultSource, editIssue) {
         <label for="is-notes">Notes</label>
         <textarea id="is-notes" name="notes" placeholder="Steps, location, frequency, suspected cause...">${editing ? esc(editIssue.notes) : ""}</textarea>
       </div>
-      <div class="field">
+      ${curType === "suggestion" ? "" : `
+      <div class="field" id="is-console-field">
         <label for="is-console">Console errors (optional)</label>
         <textarea id="is-console" name="consoleLog" class="console-input"
                   placeholder="Paste console output: errors, stack traces, log spam...">${editing ? esc(editIssue.consoleLog) : ""}</textarea>
-      </div>
+      </div>`}
       <div class="field">
         <label>Images</label>
         <div class="dropzone" id="dropzone">Click to choose screenshots or drop them here</div>
@@ -1109,6 +1110,11 @@ function issueModal(defaultSource, editIssue) {
   if (!editing) document.getElementById("is-type").addEventListener("change", e => {
     document.getElementById("is-submit").textContent =
       e.target.value === "suggestion" ? "Add suggest" : "Add report";
+    const consoleField = document.getElementById("is-console-field");
+    if (consoleField) {
+      consoleField.hidden = e.target.value === "suggestion";
+      document.getElementById("is-console").disabled = e.target.value === "suggestion";
+    }
   });
   document.getElementById("img-previews").addEventListener("click", e => {
     const btn = e.target.closest("[data-preview-x]");
@@ -1127,7 +1133,9 @@ function issueModal(defaultSource, editIssue) {
       sourceId: String(fd.get("sourceId")),
       type: String(fd.get("type")) === "suggestion" ? "suggestion" : "bug",
       notes: String(fd.get("notes")).trim(),
-      consoleLog: String(fd.get("consoleLog")).replace(/\s+$/, ""),
+      consoleLog: fd.get("consoleLog") == null
+        ? (editing ? editIssue.consoleLog : "")     // suggestions have no console field; keep existing text
+        : String(fd.get("consoleLog")).replace(/\s+$/, ""),
       images: pending.slice(),
     };
     if (editing) {
