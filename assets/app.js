@@ -1079,6 +1079,17 @@ function playtestModal(pt) {
   document.getElementById("pt-name").focus();
 }
 
+/* Status <select> options for the meeting dialog; manual pins persist,
+   "scheduled" means automatic clock handling. */
+function meetingStatusOptions(current) {
+  const cur = current || "scheduled";
+  return [["scheduled", "Automatic — activates and archives on its own"],
+    ["active", "Active — pinned live until you change it"],
+    ["archived", "Archived"]]
+    .map(([v, l]) => `<option value="${v}"${v === cur ? " selected" : ""}>${l}</option>`)
+    .join("");
+}
+
 function meetingModal(m) {
   const editing = !!m;
   openDialog(`
@@ -1108,9 +1119,7 @@ function meetingModal(m) {
       <div class="field">
         <label for="mt-status">Status</label>
         <select id="mt-status" name="status">
-          <option value="scheduled"${((editing && m.status) || "scheduled") === "scheduled" ? " selected" : ""}>Automatic — activates and archives on its own</option>
-          <option value="active"${editing && m.status === "active" ? " selected" : ""}>Active — pinned live until you change it</option>
-          <option value="archived"${editing && m.status === "archived" ? " selected" : ""}>Archived</option>
+          ${meetingStatusOptions(editing && m.status)}
         </select>
       </div>
       <p class="dialog-hint">Duration optional: leave it empty and the meeting goes <strong>Active</strong> on its own when the start time arrives, staying live until you press End meeting.</p>
