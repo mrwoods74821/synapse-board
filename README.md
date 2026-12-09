@@ -5,7 +5,7 @@ A personal Project Synapse Planner for coordinating meetings, playtests, issues,
 **Live site: <https://mrwoods74821.github.io/synapse-board/>** (GitHub Pages, deploys automatically on every push to `main`).
 
 - Playtest schedule: create playtests with dates, optional exact start times and zones, durations, and repeating series (daily/weekly/monthly with an end date), plus pass/fail checklists.
-- Meetings: schedule meetings with dates, exact times, and time zones, optionally repeating (daily/weekly/monthly, every N, until an end date) with per-session durations; plan each one with discussion topics, talking points, discussed/done checkboxes, drag-to-reorder topics, and covered-progress counts.
+- Meetings: schedule meetings with dates, exact times, and time zones, optionally repeating (daily/weekly/monthly, every N, until an end date) with per-session durations; link documents (Google Docs, PDFs, any URL) to each meeting; plan discussion topics, talking points, discussed/done checkboxes, drag-to-reorder topics, and covered-progress counts. A timed meeting becomes **Active** the moment its start time arrives; with a duration it closes when the duration elapses, and with no duration it stays Active until you press End meeting.
 - Issues: file bug reports anywhere in the game, inside or outside a playtest, with notes, pasted console errors, and screenshots. Suggestions take notes and screenshots only.
 - Suggestions: a dedicated inbox for ideas, filed the same way.
 - Auto-archive: once a playtest's or meeting's last occurrence (plus duration) has passed, the playtest moves to Archived and the meeting moves to Past marked "Ended". Moving a meeting back to a future date reopens it; playtests reopen via their status control.

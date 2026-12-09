@@ -19,7 +19,8 @@ The board's core feature set (playtests, issues, suggestions, labels, export/imp
 | 6 | Auto-archive | Ended playtests move to Archived and ended meetings move to Past marked "Ended" (last occurrence plus duration; infinite series never end); meetings reopened by moving to a future date | Boot and 60-second sweep verified in the browser: yesterday and past-time records archive, today no-time records stay open, reopening works, statuses persist |
 | 7 | Suggestion labels | Separate label sets for issues and suggestions (`suggestionCategories` with idea defaults); add/rename/delete and both pick lists are type-scoped; legacy label names survive | Browser checks pass for defaults, per-view adds, rename reassigning only its own type, same-name labels in both sets, and legacy names kept in selects |
 | 8 | Trash bin | Deleting playtests, meetings, reports, and suggestions files them in `state.trash` (Trash dialog with Restore / Delete now / Empty trash); entries permanently delete 3 hours after removal, swept at boot and every 60 s; restoring a playtest restores its linked reports | Browser checks pass: 4-kind delete round-trip, restore cascade, purge-now, expired entry removed at boot, deletion persists across reload, sidebar count and dialog render verified |
-| 9 | Next feature | To be set by Elijah | TBD |
+| 9 | Meeting docs and live state | Link documents (any http/https URL) to meetings; a timed meeting becomes Active at its start time; with a duration it closes when the duration elapses, with no duration it stays Active until End meeting records the occurrence date (`manualEndedDates`) | Browser checks pass: doc add/delete round-trip with scheme auto-fill, Active chip at start time, duration window respected, End meeting deactivates and moves to Past, state survives reload |
+| 10 | Next feature | To be set by Elijah | TBD |
 
 ## 3. Next tasks
 
@@ -37,8 +38,10 @@ The board's core feature set (playtests, issues, suggestions, labels, export/imp
   - **Acceptance**: per-view adds, renames, deletes, and pick lists touch only their own list; same-name labels in both sets behave independently; legacy suggestion label names remain selectable; verified in the browser 2026-12-09
 - [x] Hold deleted records in a 3-hour trash bin (milestone 8)
   - **Acceptance**: deletes of all four record kinds land in trash; restore returns records intact (playtest restore includes linked reports); expired entries purge at boot and on the minute sweep; verified in the browser 2026-12-09
-- [ ] Get Elijah's next board feature and write it into this file as milestone 9 tasks (milestone 9)
-  - **Acceptance**: milestone 9 rows carry observable Done-when criteria
+- [x] Link documents to meetings; auto-activate meetings at start time; open-ended meetings require manual end (milestone 9)
+  - **Acceptance**: doc links (with optional label) add/delete from the meeting detail and open in a new tab; a meeting with a start time shows ● Active in lists and detail once the time passes, with a duration only inside the window; without a duration it stays Active until End meeting, which moves it to Past marked Ended and persists across reload; verified in the browser 2026-12-09
+- [ ] Get Elijah's next board feature and write it into this file as milestone 10 tasks (milestone 10)
+  - **Acceptance**: milestone 10 rows carry observable Done-when criteria
 
 ## 4. Decisions
 

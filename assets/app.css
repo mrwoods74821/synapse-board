@@ -1132,3 +1132,54 @@ select option {
   gap: 6px;
   flex: none;
 }
+
+/* ---------- Meeting live state + linked documents ---------- */
+
+.pl-hint.live {
+  color: var(--text-bright);
+  border-color: var(--text-dim);
+}
+
+.docs-block {
+  margin: 0 0 14px;
+  padding: 10px 12px;
+  border: 1px solid var(--line-soft);
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+.docs-title {
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-dim);
+  margin-bottom: 6px;
+}
+
+.doc-row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 4px 0;
+}
+
+.doc-link {
+  color: var(--text-bright);
+  text-decoration: none;
+  border-bottom: 1px solid var(--line);
+  word-break: break-all;
+}
+
+.doc-link:hover {
+  border-bottom-color: var(--text-dim);
+}
+
+.doc-host {
+  font-size: 11px;
+  color: var(--text-dim);
+  flex: none;
+}
+
+.docs-block .doc-add {
+  margin-top: 8px;
+}
