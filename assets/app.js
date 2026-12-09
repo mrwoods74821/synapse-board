@@ -81,18 +81,18 @@ function normalizeIssue(iss) {
 function normalizePoint(p) {
   const obj = typeof p === "string" ? { text: p } : (p || {});
   const text = String(obj.text || "").trim();
-  return { id: obj.id || uid(), text: text || "Untitled point", done: !!obj.done };
+  return { id: obj.id || uid(), text: text || "Untitled point" };
 }
 
-/* Topics started as plain strings; they now carry a discussed flag and
-   talking points. Strings and partially-shaped objects migrate in place. */
+/* Topics started as plain strings; they now carry talking points. Strings
+   and partially-shaped objects migrate in place. Topics are an agenda list,
+   not a checklist: nothing here is checkable. */
 function normalizeTopic(t) {
   const obj = typeof t === "string" ? { text: t } : (t || {});
   const text = String(obj.text || "").trim();
   return {
     id: obj.id || uid(),
     text: text || "Untitled topic",
-    done: !!obj.done,
     points: Array.isArray(obj.points) ? obj.points.map(normalizePoint) : [],
   };
 }
@@ -637,7 +637,7 @@ function meetingsSidebarHTML() {
         ${fmtDate(nextOccurrence(m), { month: "short", day: "numeric" })}${eventTimeShort(m, nextOccurrence(m)) ? ` · ${eventTimeShort(m, nextOccurrence(m))}` : ""}
         ${meetingHint(m)}
         ${recurringBadge(m)}
-        <span class="pl-hint">${m.topics.filter(t => t.done).length}/${m.topics.length} topics</span>
+        <span class="pl-hint">${m.topics.length} topic${m.topics.length === 1 ? "" : "s"}</span>
       </span>
     </button>`;
   let list = "";
@@ -791,8 +791,6 @@ function meetingsDetailHTML() {
   if (!m) {
     return '<div class="empty-state">Select a meeting or create one<br>to plan its date, topics, and talking points.</div>';
   }
-  const done = m.topics.filter(t => t.done).length;
-  const pct = m.topics.length ? Math.round(100 * done / m.topics.length) : 0;
   return `
     <div class="dt-head">
       <div class="dt-title-row">
@@ -811,12 +809,10 @@ function meetingsDetailHTML() {
       <div class="dt-sub">
         <span>${m.recurrence.freq !== "none" ? "Next session" : "Meeting date"}: <strong style="color:var(--text)">${fmtDate(nextOccurrence(m))}${eventTimeFull(m, nextOccurrence(m)) ? ` · ${eventTimeFull(m, nextOccurrence(m))}` : ""}</strong></span>
         <span>${meetingHint(m)}</span>
-        <span>Topics discussed: ${done}/${m.topics.length}${m.topics.length ? ` (${pct}%)` : ""}</span>
       </div>
       ${occurrencesHTML(m)}
     </div>
     <div class="tab-body">
-      ${m.topics.length ? `<div class="progress"><div class="progress-fill" style="width:${pct}%"></div></div>` : ""}
       ${docsHTML(m)}
       ${topicsHTML(m)}
     </div>`;
@@ -863,9 +859,7 @@ function topicRowHTML(t) {
   const points = t.points.map(p => pointRowHTML(t, p)).join("");
   return `
     <div class="topic-block">
-      <div class="check-row${t.done ? " done" : ""}" draggable="true" data-drag-topic="${t.id}">
-        <input type="checkbox" ${t.done ? "checked" : ""} data-action="toggle-topic"
-               data-id="${t.id}" aria-label="Mark topic discussed">
+      <div class="check-row" draggable="true" data-drag-topic="${t.id}">
         ${titleCell}
         <span class="row-actions">
           <button type="button" class="icon-btn" data-action="expand-topic" data-id="${t.id}"
@@ -890,9 +884,7 @@ function pointRowHTML(t, p) {
     ? `<input class="item-edit" value="${esc(p.text)}" data-edit-point="${p.id}" data-topic="${t.id}" aria-label="Edit talking point">`
     : `<span class="check-text">${esc(p.text)}</span>`;
   return `
-    <div class="check-row point-row${p.done ? " done" : ""}">
-      <input type="checkbox" ${p.done ? "checked" : ""} data-action="toggle-point"
-             data-id="${p.id}" data-topic="${t.id}" aria-label="Mark point covered">
+    <div class="check-row point-row">
       ${textCell}
       <span class="row-actions">
         <button type="button" class="icon-btn" data-action="edit-point" data-id="${p.id}" data-topic="${t.id}" title="Edit point">✎</button>
@@ -1128,7 +1120,7 @@ function meetingModal(m) {
         <textarea id="mt-topics" name="topics" rows="4"
                   placeholder="What gets discussed there...">${editing ? esc(m.topics.map(t => t.text).join("\n")) : ""}</textarea>
       </div>
-      ${editing ? '<p class="dialog-hint">Unchanged lines keep their talking points and discussed marks.</p>' : ""}
+      ${editing ? '<p class="dialog-hint">Unchanged lines keep their talking points.</p>' : ""}
       <div class="dialog-actions">
         <button type="button" class="btn" data-action="close-modal">Cancel</button>
         <button type="submit" class="btn btn-accent">${editing ? "Save" : "Create"}</button>
@@ -1717,14 +1709,6 @@ document.body.addEventListener("change", e => {
   if (target.id === "import-file" && target.files[0]) { handleImportFile(target); return; }
   if (toggleDone(target, '[data-action="toggle-item"]',
       box => { const pt = selected(); return pt && pt.checklist.find(i => i.id === box.dataset.id); })) return;
-  if (toggleDone(target, '[data-action="toggle-topic"]',
-      box => { const m = mtById(state.selectedMeeting); return m && m.topics.find(x => x.id === box.dataset.id); })) return;
-  if (toggleDone(target, '[data-action="toggle-point"]',
-      box => {
-        const m = mtById(state.selectedMeeting);
-        const t = m && m.topics.find(x => x.id === box.dataset.topic);
-        return t && t.points.find(x => x.id === box.dataset.id);
-      })) return;
   const catSel = target.closest('[data-action="set-category"]');
   if (catSel) {
     const issue = state.issues.find(i => i.id === catSel.dataset.id);
