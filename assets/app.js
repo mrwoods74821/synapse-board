@@ -117,7 +117,7 @@ function normalizeMeeting(m) {
     tz: validZone(m.tz) ? m.tz : "",
     duration: normalizeDuration(m.duration),
     recurrence: normalizeRecurrence(m.recurrence),
-    status: m.status === "archived" ? "archived" : "scheduled",
+    status: ["scheduled", "active", "archived"].includes(m.status) ? m.status : "scheduled",
     topics: (Array.isArray(m.topics) ? m.topics : []).map(normalizeTopic).filter(t => t.text),
     docs: (Array.isArray(m.docs) ? m.docs : []).map(normalizeDoc).filter(Boolean),
     manualEndedDates: (Array.isArray(m.manualEndedDates) ? m.manualEndedDates : [])
@@ -463,11 +463,18 @@ function activeWindow(m) {
   return best;
 }
 
-const meetingActive = m => activeWindow(m) != null;
+const meetingActive = m => m.status === "active" || activeWindow(m) != null;
 
-function meetingClosed(m) {
+function closedByTime(m) {
   return manualEndedNow(m) ||
     ((m.time && m.duration) || !m.time) && eventEnded(m);
+}
+
+/* Manual status wins: an Active meeting never reads as closed, an Archived
+   one always does; only "scheduled" (automatic) meetings follow the clock. */
+function meetingClosed(m) {
+  if (m.status === "active") return false;
+  return m.status === "archived" || closedByTime(m);
 }
 
 function seriesFinished(rec) {
@@ -526,7 +533,8 @@ function daysUntil(dateStr) {
 
 function meetingHint(m) {
   if (meetingActive(m)) return '<span class="pl-hint live">● Active</span>';
-  if (meetingClosed(m)) return '<span class="pl-hint">Ended</span>';
+  if (closedByTime(m)) return '<span class="pl-hint">Ended</span>';
+  if (m.status === "archived") return '<span class="pl-hint">Archived</span>';
   const days = daysUntil(nextOccurrence(m));
   if (days < 0) return '<span class="pl-hint">Past</span>';
   if (days === 0) return '<span class="pl-hint">Today</span>';
@@ -789,6 +797,11 @@ function meetingsDetailHTML() {
     <div class="dt-head">
       <div class="dt-title-row">
         <h2>${esc(m.title)}</h2>
+        <div class="seg" role="group" aria-label="Meeting status">
+          ${[["scheduled", "Auto"], ["active", "Active"], ["archived", "Archived"]].map(([s, l]) => `
+            <button type="button" data-action="meeting-status" data-status="${s}"
+                    class="${(m.status || "scheduled") === s ? "on" : ""}">${l}</button>`).join("")}
+        </div>
         <div class="dt-actions">
           ${meetingActive(m) ? '<button type="button" class="btn btn-accent" data-action="end-meeting">End meeting</button>' : ""}
           <button type="button" class="btn" data-action="edit-meeting">Edit</button>
@@ -1092,6 +1105,14 @@ function meetingModal(m) {
       </div>
       <p class="dialog-hint">Times are stored as set and always shown converted to your zone (${esc(localZone())}).</p>
       ${recurrenceFieldsHtml("mt", editing ? m.recurrence : null, editing ? m.duration : 0)}
+      <div class="field">
+        <label for="mt-status">Status</label>
+        <select id="mt-status" name="status">
+          <option value="scheduled"${((editing && m.status) || "scheduled") === "scheduled" ? " selected" : ""}>Automatic — activates and archives on its own</option>
+          <option value="active"${editing && m.status === "active" ? " selected" : ""}>Active — pinned live until you change it</option>
+          <option value="archived"${editing && m.status === "archived" ? " selected" : ""}>Archived</option>
+        </select>
+      </div>
       <p class="dialog-hint">Duration optional: leave it empty and the meeting goes <strong>Active</strong> on its own when the start time arrives, staying live until you press End meeting.</p>
       <div class="field">
         <label for="mt-topics">Topics (one per line)</label>
@@ -1385,6 +1406,14 @@ const clickActions = {
     if (!m) return;
     const w = activeWindow(m) || { date: m.date };
     m.manualEndedDates = [...new Set([...(m.manualEndedDates || []), w.date])];
+    if (m.status === "active") m.status = "scheduled";
+    save();
+    render();
+  },
+  "meeting-status"(el) {
+    const m = mtById(state.selectedMeeting);
+    if (!m || !["scheduled", "active", "archived"].includes(el.dataset.status)) return;
+    m.status = el.dataset.status;
     save();
     render();
   },
@@ -1758,17 +1787,25 @@ const formHandlers = {
     const tz = validZone(String(fd.get("tz"))) ? String(fd.get("tz")) : "";
     const recurrence = normalizeRecurrence({ freq: String(fd.get("repeat")), interval: Number(fd.get("interval")), until: String(fd.get("until")) });
     const duration = normalizeDuration(fd.get("duration"));
+    const status = ["scheduled", "active", "archived"].includes(String(fd.get("status")))
+      ? String(fd.get("status")) : "scheduled";
     const lines = String(fd.get("topics")).split("\n").map(t => t.trim()).filter(Boolean);
     if (!title || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return;
     const editing = mtById(modalRoot.__editMeetingId || "");
     if (editing) {
       const used = new Set();
+      const rescheduled = editing.date !== date || editing.time !== time;
       editing.title = title;
       editing.date = date;
       editing.time = time;
       editing.tz = time ? tz : "";
       editing.recurrence = recurrence;
       editing.duration = duration;
+      editing.status = status;
+      // Moving the clock restarts automatic handling for an archived meeting.
+      if (rescheduled && editing.status === "archived" && !closedByTime(editing)) {
+        editing.status = "scheduled";
+      }
       editing.topics = lines.map(text => {
         const hit = editing.topics.find(t => !used.has(t.id)
           && t.text.toLowerCase() === text.toLowerCase());
@@ -1776,7 +1813,7 @@ const formHandlers = {
         return normalizeTopic({ text });
       });
     } else {
-      const fresh = normalizeMeeting({ id: uid(), title, date, time, tz: time ? tz : "", duration, recurrence, topics: lines, created: Date.now() });
+      const fresh = normalizeMeeting({ id: uid(), title, date, time, tz: time ? tz : "", duration, recurrence, status, topics: lines, created: Date.now() });
       state.meetings.push(fresh);
       state.selectedMeeting = fresh.id;
       ui.view = "meetings";
@@ -1933,8 +1970,9 @@ document.getElementById("lightbox").addEventListener("click", () => {
 /* A playtest or meeting has "ended" when its last occurrence plus its
    duration has passed (day resolution when no time is set; an infinite
    series never ends). The sweep archives playtests one-way (manual status
-   stays the escape hatch) and recomputes meeting status both ways, so
-   moving a meeting back to a future date reopens it. */
+   stays the escape hatch). Meetings follow the clock only while their
+   status is the automatic "scheduled"; manual Active/Archived sticks, and
+   the edit dialog reopens an archived meeting when its date or time moves. */
 
 function autoArchive() {
   let changed = false;
@@ -1942,8 +1980,8 @@ function autoArchive() {
     if (pt.status !== "archived" && eventEnded(pt)) { pt.status = "archived"; changed = true; }
   }
   for (const m of state.meetings) {
-    const want = meetingClosed(m) ? "archived" : "scheduled";
-    if ((m.status || "scheduled") !== want) { m.status = want; changed = true; }
+    if (m.status !== "scheduled") continue;
+    if (closedByTime(m)) { m.status = "archived"; changed = true; }
   }
   if (!changed) return false;
   save();
