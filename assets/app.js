@@ -26,6 +26,10 @@ const safeColor = (c, fallback) =>
 const uid = () =>
   (crypto.randomUUID ? crypto.randomUUID() : "id-" + Date.now() + "-" + Math.random().toString(36).slice(2));
 
+/* "HH:MM" gate for stored event times. Plain const here on purpose: the
+   normalizers run during state boot, before code further down executes. */
+const TIME_RE = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
+
 /* ---------- State ---------- */
 
 function normalizePlaytest(pt) {
@@ -33,6 +37,8 @@ function normalizePlaytest(pt) {
     id: pt.id || uid(),
     name: String(pt.name || "Untitled playtest"),
     date: /^\d{4}-\d{2}-\d{2}$/.test(pt.date) ? pt.date : todayISO(),
+    time: TIME_RE.test(pt.time) ? pt.time : "",
+    tz: validZone(pt.tz) ? pt.tz : "",
     status: ["planned", "active", "archived"].includes(pt.status) ? pt.status : "planned",
     created: pt.created || Date.now(),
     checklist: Array.isArray(pt.checklist) ? pt.checklist.map(i => ({
@@ -81,6 +87,8 @@ function normalizeMeeting(m) {
     id: m.id || uid(),
     title: String(m.title || "Untitled meeting"),
     date: /^\d{4}-\d{2}-\d{2}$/.test(m.date) ? m.date : todayISO(),
+    time: TIME_RE.test(m.time) ? m.time : "",
+    tz: validZone(m.tz) ? m.tz : "",
     topics: (Array.isArray(m.topics) ? m.topics : []).map(normalizeTopic).filter(t => t.text),
     created: m.created || Date.now(),
   };
@@ -191,6 +199,85 @@ function fmtDate(value, opts) {
   });
 }
 
+/* ---------- Times and timezones ----------
+   Events may carry a wall-clock time (`time` "HH:MM") and the IANA zone it
+   was set in (`tz`; empty means "viewer's local"). The pair resolves to one
+   real instant, and every display converts that instant to the viewer's own
+   zone, so a meeting set in EST shows as local MDT/MST automatically. */
+
+const localZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+
+function validZone(z) {
+  if (!z || typeof z !== "string") return false;
+  try { new Intl.DateTimeFormat(undefined, { timeZone: z }); return true; } catch { return false; }
+}
+
+const ZONE_CHOICES = [...new Set([
+  localZone(), "America/New_York", "America/Toronto", "America/Chicago",
+  "America/Denver", "America/Phoenix", "America/Los_Angeles", "UTC",
+  "Europe/London", "Europe/Berlin", "Europe/Paris", "Europe/Moscow",
+  "Asia/Tokyo", "Asia/Shanghai", "Australia/Sydney",
+])].filter(validZone);
+
+function zoneAbbr(tz, when) {
+  try {
+    return new Intl.DateTimeFormat("en-US", { timeZone: tz, timeZoneName: "short" })
+      .formatToParts(new Date(when)).find(p => p.type === "timeZoneName").value;
+  } catch { return tz; }
+}
+
+function zoneOptionsHtml(cur) {
+  const local = localZone();
+  const zones = validZone(cur) && !ZONE_CHOICES.includes(cur) ? [cur, ...ZONE_CHOICES] : ZONE_CHOICES;
+  const sel = validZone(cur) ? cur : local;
+  return zones.map(z => `<option value="${esc(z)}"${z === sel ? " selected" : ""}>${esc(z)}${z === local ? " (your zone)" : ""}</option>`).join("");
+}
+
+/* Milliseconds tz sits ahead of UTC at a given instant. */
+function zoneOffsetMs(tz, epochMs) {
+  const parts = {};
+  const fmt = new Intl.DateTimeFormat("en-US", { timeZone: tz, hour12: false,
+    year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  for (const p of fmt.formatToParts(new Date(epochMs))) parts[p.type] = p.value;
+  return Date.UTC(parts.year, parts.month - 1, parts.day, +parts.hour % 24, parts.minute, parts.second) - epochMs;
+}
+
+/* Wall clock in a zone -> epoch ms; iterating settles DST boundaries. */
+function zonedWallTimeToUtc(dateStr, timeStr, tz) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr) || !TIME_RE.test(timeStr || "")) return null;
+  const zone = validZone(tz) ? tz : localZone();
+  const [y, mo, d] = dateStr.split("-").map(Number);
+  const [h, min] = timeStr.split(":").map(Number);
+  const wall = Date.UTC(y, mo - 1, d, h, min);
+  let t = wall;
+  for (let i = 0; i < 3; i += 1) t = wall - zoneOffsetMs(zone, t);
+  return t;
+}
+
+/* The instant an event happens, or null when it has no exact time. */
+function eventWhen(rec) {
+  return rec.time ? zonedWallTimeToUtc(rec.date, rec.time, rec.tz) : null;
+}
+
+const fmtClock = (when, tz) =>
+  new Date(when).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", timeZone: tz || localZone() });
+
+/* Short label for sidebars: viewer-local clock only. */
+function eventTimeShort(rec) {
+  const w = eventWhen(rec);
+  return w == null ? "" : fmtClock(w);
+}
+
+/* Full label for detail views: viewer-local clock, plus what was set when
+   the event was scheduled in a different zone. */
+function eventTimeFull(rec) {
+  const w = eventWhen(rec);
+  if (w == null) return "";
+  const local = `${fmtClock(w)} ${zoneAbbr(localZone(), w)}`;
+  if (!rec.tz || rec.tz === localZone()) return local;
+  return `${local} (set ${fmtClock(w, rec.tz)} ${zoneAbbr(rec.tz, w)})`;
+}
+
 function dayHint(pt) {
   if (pt.status === "active") return '<span class="pl-hint">Active</span>';
   if (pt.status === "archived") return "";
@@ -261,7 +348,7 @@ function playtestsSidebarHTML() {
                 type="button" data-action="select" data-id="${pt.id}">
           <span class="pl-name">${esc(pt.name)}</span>
           <span class="pl-meta">
-            ${fmtDate(pt.date, { month: "short", day: "numeric" })}
+            ${fmtDate(pt.date, { month: "short", day: "numeric" })}${eventTimeShort(pt) ? ` · ${eventTimeShort(pt)}` : ""}
             ${dayHint(pt)}
             <span class="pl-hint">${done}/${pt.checklist.length} · ${issues.length} issue${issues.length === 1 ? "" : "s"}</span>
           </span>
@@ -288,7 +375,7 @@ function meetingsSidebarHTML() {
             type="button" data-action="select-meeting" data-id="${m.id}">
       <span class="pl-name">${esc(m.title)}</span>
       <span class="pl-meta">
-        ${fmtDate(m.date, { month: "short", day: "numeric" })}
+        ${fmtDate(m.date, { month: "short", day: "numeric" })}${eventTimeShort(m) ? ` · ${eventTimeShort(m)}` : ""}
         ${meetingHint(m)}
         <span class="pl-hint">${m.topics.filter(t => t.done).length}/${m.topics.length} topics</span>
       </span>
@@ -401,7 +488,7 @@ function playtestDetailHTML() {
         </div>
       </div>
       <div class="dt-sub">
-        <span>Playtest date: <strong style="color:var(--text)">${fmtDate(pt.date)}</strong></span>
+        <span>Playtest date: <strong style="color:var(--text)">${fmtDate(pt.date)}${eventTimeFull(pt) ? ` · ${eventTimeFull(pt)}` : ""}</strong></span>
         <span>Checklist: ${done}/${pt.checklist.length} passed (${pct}%)</span>
         <span>Logged issues: ${issues.length}</span>
       </div>
@@ -455,7 +542,7 @@ function meetingsDetailHTML() {
         </div>
       </div>
       <div class="dt-sub">
-        <span>Meeting date: <strong style="color:var(--text)">${fmtDate(m.date)}</strong></span>
+        <span>Meeting date: <strong style="color:var(--text)">${fmtDate(m.date)}${eventTimeFull(m) ? ` · ${eventTimeFull(m)}` : ""}</strong></span>
         <span>${meetingHint(m)}</span>
         <span>Topics discussed: ${done}/${m.topics.length}${m.topics.length ? ` (${pct}%)` : ""}</span>
       </div>
@@ -645,6 +732,17 @@ function playtestModal(pt) {
           </select>
         </div>
       </div>
+      <div class="field-row">
+        <div class="field">
+          <label for="pt-time">Start time (optional)</label>
+          <input id="pt-time" name="time" type="time" value="${editing && pt.time ? pt.time : ""}">
+        </div>
+        <div class="field">
+          <label for="pt-tz">Time zone</label>
+          <select id="pt-tz" name="tz">${zoneOptionsHtml(editing ? pt.tz : "")}</select>
+        </div>
+      </div>
+      <p class="dialog-hint">Times are stored as set and always shown converted to your zone (${esc(localZone())}).</p>
       <div class="dialog-actions">
         <button type="button" class="btn" data-action="close-modal">Cancel</button>
         <button type="submit" class="btn btn-accent">${editing ? "Save" : "Create"}</button>
@@ -664,10 +762,21 @@ function meetingModal(m) {
         <input id="mt-title" name="title" maxlength="120" required
                placeholder="e.g. Demo blockers sync" value="${editing ? esc(m.title) : ""}">
       </div>
-      <div class="field">
-        <label for="mt-date">Date</label>
-        <input id="mt-date" name="date" type="date" required value="${editing ? m.date : todayISO()}">
+      <div class="field-row">
+        <div class="field">
+          <label for="mt-date">Date</label>
+          <input id="mt-date" name="date" type="date" required value="${editing ? m.date : todayISO()}">
+        </div>
+        <div class="field">
+          <label for="mt-time">Start time (optional)</label>
+          <input id="mt-time" name="time" type="time" value="${editing && m.time ? m.time : ""}">
+        </div>
+        <div class="field">
+          <label for="mt-tz">Time zone</label>
+          <select id="mt-tz" name="tz">${zoneOptionsHtml(editing ? m.tz : "")}</select>
+        </div>
       </div>
+      <p class="dialog-hint">Times are stored as set and always shown converted to your zone (${esc(localZone())}).</p>
       <div class="field">
         <label for="mt-topics">Topics (one per line)</label>
         <textarea id="mt-topics" name="topics" rows="4"
@@ -1255,6 +1364,8 @@ const formHandlers = {
     const fd = new FormData(form);
     const title = String(fd.get("title")).trim();
     const date = String(fd.get("date"));
+    const time = TIME_RE.test(String(fd.get("time"))) ? String(fd.get("time")) : "";
+    const tz = validZone(String(fd.get("tz"))) ? String(fd.get("tz")) : "";
     const lines = String(fd.get("topics")).split("\n").map(t => t.trim()).filter(Boolean);
     if (!title || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return;
     const editing = mtById(modalRoot.__editMeetingId || "");
@@ -1262,6 +1373,8 @@ const formHandlers = {
       const used = new Set();
       editing.title = title;
       editing.date = date;
+      editing.time = time;
+      editing.tz = time ? tz : "";
       editing.topics = lines.map(text => {
         const hit = editing.topics.find(t => !used.has(t.id)
           && t.text.toLowerCase() === text.toLowerCase());
@@ -1269,7 +1382,7 @@ const formHandlers = {
         return normalizeTopic({ text });
       });
     } else {
-      const fresh = normalizeMeeting({ id: uid(), title, date, topics: lines, created: Date.now() });
+      const fresh = normalizeMeeting({ id: uid(), title, date, time, tz: time ? tz : "", topics: lines, created: Date.now() });
       state.meetings.push(fresh);
       state.selectedMeeting = fresh.id;
       ui.view = "meetings";
@@ -1305,14 +1418,18 @@ const formHandlers = {
     const name = String(fd.get("name")).trim();
     const date = String(fd.get("date"));
     const status = String(fd.get("status"));
+    const time = TIME_RE.test(String(fd.get("time"))) ? String(fd.get("time")) : "";
+    const tz = validZone(String(fd.get("tz"))) ? String(fd.get("tz")) : "";
     if (!name || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return;
     const editing = byId(modalRoot.__editId || "");
     if (editing) {
       editing.name = name;
       editing.date = date;
       editing.status = status;
+      editing.time = time;
+      editing.tz = time ? tz : "";
     } else {
-      const fresh = normalizePlaytest({ id: uid(), name, date, status, created: Date.now() });
+      const fresh = normalizePlaytest({ id: uid(), name, date, status, time, tz: time ? tz : "", created: Date.now() });
       state.playtests.push(fresh);
       state.selected = fresh.id;
       ui.view = "playtests";
