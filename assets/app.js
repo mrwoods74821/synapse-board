@@ -856,8 +856,8 @@ function closeModal() {
   modalRoot.innerHTML = "";
 }
 
-function openDialog(html) {
-  modalRoot.innerHTML = `<div class="dialog">${html}</div>`;
+function openDialog(html, wide) {
+  modalRoot.innerHTML = `<div class="dialog${wide ? " dialog-wide" : ""}">${html}</div>`;
   modalRoot.hidden = false;
 }
 
@@ -921,7 +921,7 @@ function playtestModal(pt) {
           <label for="pt-time">Start time (optional)</label>
           <input id="pt-time" name="time" type="time" value="${editing && pt.time ? pt.time : ""}">
         </div>
-        <div class="field">
+        <div class="field wide">
           <label for="pt-tz">Time zone</label>
           <select id="pt-tz" name="tz">${zoneOptionsHtml(editing ? pt.tz : "")}</select>
         </div>
@@ -932,7 +932,7 @@ function playtestModal(pt) {
         <button type="button" class="btn" data-action="close-modal">Cancel</button>
         <button type="submit" class="btn btn-accent">${editing ? "Save" : "Create"}</button>
       </div>
-    </form>`);
+    </form>`, true);
   modalRoot.__editId = pt ? pt.id : "";
   document.getElementById("pt-name").focus();
 }
@@ -956,7 +956,7 @@ function meetingModal(m) {
           <label for="mt-time">Start time (optional)</label>
           <input id="mt-time" name="time" type="time" value="${editing && m.time ? m.time : ""}">
         </div>
-        <div class="field">
+        <div class="field wide">
           <label for="mt-tz">Time zone</label>
           <select id="mt-tz" name="tz">${zoneOptionsHtml(editing ? m.tz : "")}</select>
         </div>
@@ -973,7 +973,7 @@ function meetingModal(m) {
         <button type="button" class="btn" data-action="close-modal">Cancel</button>
         <button type="submit" class="btn btn-accent">${editing ? "Save" : "Create"}</button>
       </div>
-    </form>`);
+    </form>`, true);
   modalRoot.__editMeetingId = m ? m.id : "";
   document.getElementById("mt-title").focus();
 }

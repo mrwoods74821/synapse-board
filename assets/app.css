@@ -927,6 +927,11 @@ select option {
   padding: 22px;
 }
 
+/* Schedule dialogs (playtest, meeting) carry four-field rows; give them room. */
+.dialog-wide {
+  width: min(760px, calc(100vw - 32px));
+}
+
 .dialog h3 {
   font-size: 16px;
   font-weight: 700;
@@ -959,11 +964,18 @@ select option {
 
 .field-row {
   display: flex;
+  flex-wrap: wrap;
   gap: 12px;
 }
 
 .field-row .field {
-  flex: 1 1 0;
+  flex: 1 1 160px;
+  min-width: 0;
+}
+
+/* Zone selects carry long IANA names; let them take the bigger share. */
+.field-row .field.wide {
+  flex: 2 1 260px;
 }
 
 .dropzone {
