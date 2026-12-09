@@ -17,7 +17,7 @@ The board's core feature set (playtests, issues, suggestions, labels, export/imp
 
 ## 3. Next tasks
 
-- [ ] Run the pre-push gates (Lizard, MegaLinter v10.2.0) on the intake commit and fix any findings (milestone 2)
+- [x] Run the pre-push gates (Lizard, MegaLinter v10.2.0) on the intake commit and fix any findings (milestone 2)
   - **Acceptance**: `git push origin main` exits 0 and the MegaLinter report in `megalinter-reports/` shows zero errors
 - [ ] Get Elijah's next board feature and write it into this file as milestone 3 tasks (milestone 3)
   - **Acceptance**: milestone 3 rows carry observable Done-when criteria
