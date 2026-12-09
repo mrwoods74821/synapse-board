@@ -137,7 +137,7 @@ main::after {
 /* ---------- Sidebar ---------- */
 
 #sidebar {
-  flex: 0 0 264px;
+  flex: 0 0 356px;
   display: flex;
   flex-direction: column;
   background: rgba(18, 18, 18, 0.32);
@@ -156,20 +156,23 @@ main::after {
   border-bottom: 1px solid var(--line-soft);
 }
 
-/* View switcher: Playtests / Issues. */
+/* View switcher: Meetings / Playtests / Issues / Suggestions, one row. */
 .viewnav {
   display: flex;
-  gap: 6px;
+  flex-wrap: nowrap;
+  gap: 4px;
   padding: 12px;
   border-bottom: 1px solid var(--line-soft);
 }
 
 .viewnav button {
-  flex: 1 1 0;
-  padding: 8px 10px;
+  flex: 1 1 auto;
+  min-width: 0;
+  white-space: nowrap;
+  padding: 8px 6px;
   border: 1px solid var(--line);
   border-radius: 7px;
-  font-size: 12.5px;
+  font-size: 11.5px;
   font-weight: 600;
   color: var(--text-dim);
 }
@@ -630,6 +633,18 @@ select option {
   gap: 12px;
   padding: 9px 10px;
   border-radius: 8px;
+}
+
+/* Meeting planner: talking points nest under their topic row. */
+.topic-points {
+  margin: 0 10px 10px 34px;
+  padding-left: 12px;
+  border-left: 1px solid var(--line-soft);
+}
+
+.point-row {
+  padding: 6px 8px;
+  font-size: 12.5px;
 }
 
 .check-row:hover {

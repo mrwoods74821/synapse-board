@@ -1,7 +1,8 @@
 /* Project Synapse playtest coordinator. Vanilla JS, localStorage-backed.
    Store v2: playtests hold checklists only. Issues are top-level records
    tagged with a source (a playtest id or "general") and a user-named
-   category. */
+   category. Meetings are top-level records with a title, date, and a list
+   of discussion topics (additive v2 collection, defaults to empty). */
 "use strict";
 
 const STORE_KEY = "synapse.…s.v2";
@@ -56,11 +57,41 @@ function normalizeIssue(iss) {
   };
 }
 
+function normalizePoint(p) {
+  const obj = typeof p === "string" ? { text: p } : (p || {});
+  const text = String(obj.text || "").trim();
+  return { id: obj.id || uid(), text: text || "Untitled point", done: !!obj.done };
+}
+
+/* Topics started as plain strings; they now carry a discussed flag and
+   talking points. Strings and partially-shaped objects migrate in place. */
+function normalizeTopic(t) {
+  const obj = typeof t === "string" ? { text: t } : (t || {});
+  const text = String(obj.text || "").trim();
+  return {
+    id: obj.id || uid(),
+    text: text || "Untitled topic",
+    done: !!obj.done,
+    points: Array.isArray(obj.points) ? obj.points.map(normalizePoint) : [],
+  };
+}
+
+function normalizeMeeting(m) {
+  return {
+    id: m.id || uid(),
+    title: String(m.title || "Untitled meeting"),
+    date: /^\d{4}-\d{2}-\d{2}$/.test(m.date) ? m.date : todayISO(),
+    topics: (Array.isArray(m.topics) ? m.topics : []).map(normalizeTopic).filter(t => t.text),
+    created: m.created || Date.now(),
+  };
+}
+
 function normalizeV2(data) {
   return {
     version: 2,
     playtests: (data.playtests || []).map(normalizePlaytest),
     issues: (data.issues || []).map(normalizeIssue),
+    meetings: (data.meetings || []).map(normalizeMeeting),
     categories: normalizeCategories(data.categories),
   };
 }
@@ -112,10 +143,13 @@ function loadState() {
 
 const state = loadState();
 const ui = {
-  view: "playtests",          // "playtests" | "issues"
+  view: "meetings",           // "meetings" | "playtests" | "issues" | "suggestions"
   filter: { category: "all", source: "all" },
   collapsedIssues: new Set(),  // manually collapsed cards; empty means all open
+  expandedTopics: new Set(),   // meeting topics whose talking points are open
   editingItem: null,
+  editingTopic: null,
+  editingPoint: null,
   refocus: null,
   cancelEdit: false,
 };
@@ -131,6 +165,7 @@ function save() {
 /* ---------- Helpers ---------- */
 
 const byId = id => state.playtests.find(p => p.id === id);
+const mtById = id => state.meetings.find(m => m.id === id);
 const selected = () => (state.selected ? byId(state.selected) : null);
 /* Function declaration (hoisted): used during state boot. */
 function todayISO() { return new Date().toISOString().slice(0, 10); }
@@ -165,6 +200,14 @@ function dayHint(pt) {
   return "";
 }
 
+function meetingHint(m) {
+  const days = Math.round((new Date(m.date + "T00:00:00") - new Date(todayISO() + "T00:00:00")) / 86400000);
+  if (days < 0) return '<span class="pl-hint">Past</span>';
+  if (days === 0) return '<span class="pl-hint">Today</span>';
+  if (days <= 2) return `<span class="pl-hint">In ${days}d</span>`;
+  return "";
+}
+
 /* ---------- Sidebar ---------- */
 
 function sideFootHTML() {
@@ -179,8 +222,11 @@ function sideFootHTML() {
 function viewNavHTML() {
   const bugs = state.issues.filter(i => i.type === "bug").length;
   const sugs = state.issues.filter(i => i.type === "suggestion").length;
+  const mtgs = state.meetings.length;
   return `
   <div class="viewnav">
+    <button type="button" data-action="view" data-view="meetings"
+            class="${ui.view === "meetings" ? "on" : ""}">Meetings${mtgs ? ` (${mtgs})` : ""}</button>
     <button type="button" data-action="view" data-view="playtests"
             class="${ui.view === "playtests" ? "on" : ""}">Playtests</button>
     <button type="button" data-action="view" data-view="issues"
@@ -193,6 +239,7 @@ function viewNavHTML() {
 function renderSidebar() {
   document.getElementById("sidebar").innerHTML = viewNavHTML() +
     (ui.view === "playtests" ? playtestsSidebarHTML()
+      : ui.view === "meetings" ? meetingsSidebarHTML()
       : issuesSidebarHTML(ui.view === "suggestions" ? "suggestion" : "bug")) +
     sideFootHTML();
 }
@@ -227,6 +274,34 @@ function playtestsSidebarHTML() {
       <button class="btn btn-accent" type="button" data-action="new-playtest">+ New</button>
     </div>
     <nav class="side-scroll">${list || '<div class="empty-side">No playtests yet.</div>'}</nav>`;
+}
+
+function meetingsSidebarHTML() {
+  const sorted = state.meetings
+    .slice()
+    .sort((a, b) => a.date.localeCompare(b.date) || a.created - b.created);
+  const today = todayISO();
+  const upcoming = sorted.filter(m => m.date >= today);
+  const past = sorted.filter(m => m.date < today).reverse();
+  const card = m => `
+    <button class="pl-card${m.id === state.selectedMeeting ? " selected" : ""}"
+            type="button" data-action="select-meeting" data-id="${m.id}">
+      <span class="pl-name">${esc(m.title)}</span>
+      <span class="pl-meta">
+        ${fmtDate(m.date, { month: "short", day: "numeric" })}
+        ${meetingHint(m)}
+        <span class="pl-hint">${m.topics.filter(t => t.done).length}/${m.topics.length} topics</span>
+      </span>
+    </button>`;
+  let list = "";
+  if (upcoming.length) list += `<div class="pl-group">Upcoming</div>${upcoming.map(card).join("")}`;
+  if (past.length) list += `<div class="pl-group">Past</div>${past.map(card).join("")}`;
+  return `
+    <div class="side-head">
+      <span class="side-title">Meetings</span>
+      <button class="btn btn-accent" type="button" data-action="new-meeting">+ New</button>
+    </div>
+    <nav class="side-scroll">${list || '<div class="empty-side">No meetings yet.</div>'}</nav>`;
 }
 
 function issuesSidebarHTML(kind) {
@@ -290,6 +365,7 @@ function issuesSidebarHTML(kind) {
 function renderDetail() {
   const el = document.getElementById("detail");
   el.innerHTML = ui.view === "playtests" ? playtestDetailHTML()
+    : ui.view === "meetings" ? meetingsDetailHTML()
     : issuesDetailHTML(ui.view === "suggestions" ? "suggestion" : "bug");
   if (ui.refocus) {
     const target = el.querySelector(ui.refocus);
@@ -358,6 +434,92 @@ function checklistHTML(pt, pct) {
       <input name="text" placeholder="Add a test item, press Enter" aria-label="New checklist item">
       <button type="submit" class="btn btn-accent">Add</button>
     </form>`;
+}
+
+/* ---------- Meetings view ---------- */
+
+function meetingsDetailHTML() {
+  const m = mtById(state.selectedMeeting);
+  if (!m) {
+    return '<div class="empty-state">Select a meeting or create one<br>to plan its date, topics, and talking points.</div>';
+  }
+  const done = m.topics.filter(t => t.done).length;
+  const pct = m.topics.length ? Math.round(100 * done / m.topics.length) : 0;
+  return `
+    <div class="dt-head">
+      <div class="dt-title-row">
+        <h2>${esc(m.title)}</h2>
+        <div class="dt-actions">
+          <button type="button" class="btn" data-action="edit-meeting">Edit</button>
+          <button type="button" class="btn btn-danger" data-action="delete-meeting">Delete</button>
+        </div>
+      </div>
+      <div class="dt-sub">
+        <span>Meeting date: <strong style="color:var(--text)">${fmtDate(m.date)}</strong></span>
+        <span>${meetingHint(m)}</span>
+        <span>Topics discussed: ${done}/${m.topics.length}${m.topics.length ? ` (${pct}%)` : ""}</span>
+      </div>
+    </div>
+    <div class="tab-body">
+      ${m.topics.length ? `<div class="progress"><div class="progress-fill" style="width:${pct}%"></div></div>` : ""}
+      ${topicsHTML(m)}
+    </div>`;
+}
+
+function topicsHTML(m) {
+  return `
+    ${m.topics.map(topicRowHTML).join("") ||
+      '<div class="empty-state">Nothing planned yet. Add the first topic this meeting must cover.</div>'}
+    <form class="add-form" data-form="add-topic">
+      <input name="text" placeholder="Add a topic, press Enter" aria-label="New topic">
+      <button type="submit" class="btn btn-accent">Add topic</button>
+    </form>`;
+}
+
+function topicRowHTML(t) {
+  const expanded = ui.expandedTopics.has(t.id);
+  const titleCell = ui.editingTopic === t.id
+    ? `<input class="item-edit" value="${esc(t.text)}" data-edit-topic="${t.id}" aria-label="Edit topic">`
+    : `<span class="check-text">${esc(t.text)}</span>`;
+  const points = t.points.map(p => pointRowHTML(t, p)).join("");
+  return `
+    <div class="topic-block">
+      <div class="check-row${t.done ? " done" : ""}" draggable="true" data-drag-topic="${t.id}">
+        <input type="checkbox" ${t.done ? "checked" : ""} data-action="toggle-topic"
+               data-id="${t.id}" aria-label="Mark topic discussed">
+        ${titleCell}
+        <span class="row-actions">
+          <button type="button" class="icon-btn" data-action="expand-topic" data-id="${t.id}"
+                  title="${expanded ? "Collapse talking points" : "Open talking points"}">${expanded ? "▾" : "▸"} ${t.points.length}</button>
+          <button type="button" class="icon-btn" data-action="edit-topic" data-id="${t.id}" title="Rename topic">✎</button>
+          <button type="button" class="icon-btn" data-action="delete-topic" data-id="${t.id}" title="Delete topic">✕</button>
+        </span>
+      </div>
+      ${expanded ? `
+      <div class="topic-points">
+        ${points || '<div class="empty-side">No talking points yet. List what to say under this topic.</div>'}
+        <form class="add-form" data-form="add-point" data-topic="${t.id}">
+          <input name="text" placeholder="Add a talking point, press Enter" aria-label="New talking point">
+          <button type="submit" class="btn">Add point</button>
+        </form>
+      </div>` : ""}
+    </div>`;
+}
+
+function pointRowHTML(t, p) {
+  const textCell = ui.editingPoint === p.id
+    ? `<input class="item-edit" value="${esc(p.text)}" data-edit-point="${p.id}" data-topic="${t.id}" aria-label="Edit talking point">`
+    : `<span class="check-text">${esc(p.text)}</span>`;
+  return `
+    <div class="check-row point-row${p.done ? " done" : ""}">
+      <input type="checkbox" ${p.done ? "checked" : ""} data-action="toggle-point"
+             data-id="${p.id}" data-topic="${t.id}" aria-label="Mark point covered">
+      ${textCell}
+      <span class="row-actions">
+        <button type="button" class="icon-btn" data-action="edit-point" data-id="${p.id}" data-topic="${t.id}" title="Edit point">✎</button>
+        <button type="button" class="icon-btn" data-action="delete-point" data-id="${p.id}" data-topic="${t.id}" title="Delete point">✕</button>
+      </span>
+    </div>`;
 }
 
 /* ---------- Issues view ---------- */
@@ -490,6 +652,35 @@ function playtestModal(pt) {
     </form>`);
   modalRoot.__editId = pt ? pt.id : "";
   document.getElementById("pt-name").focus();
+}
+
+function meetingModal(m) {
+  const editing = !!m;
+  openDialog(`
+    <h3>${editing ? "Edit meeting" : "New meeting"}</h3>
+    <form data-form="meeting">
+      <div class="field">
+        <label for="mt-title">Title</label>
+        <input id="mt-title" name="title" maxlength="120" required
+               placeholder="e.g. Demo blockers sync" value="${editing ? esc(m.title) : ""}">
+      </div>
+      <div class="field">
+        <label for="mt-date">Date</label>
+        <input id="mt-date" name="date" type="date" required value="${editing ? m.date : todayISO()}">
+      </div>
+      <div class="field">
+        <label for="mt-topics">Topics (one per line)</label>
+        <textarea id="mt-topics" name="topics" rows="4"
+                  placeholder="What gets discussed there...">${editing ? esc(m.topics.map(t => t.text).join("\n")) : ""}</textarea>
+      </div>
+      ${editing ? '<p class="dialog-hint">Unchanged lines keep their talking points and discussed marks.</p>' : ""}
+      <div class="dialog-actions">
+        <button type="button" class="btn" data-action="close-modal">Cancel</button>
+        <button type="submit" class="btn btn-accent">${editing ? "Save" : "Create"}</button>
+      </div>
+    </form>`);
+  modalRoot.__editMeetingId = m ? m.id : "";
+  document.getElementById("mt-title").focus();
 }
 
 function renameCategoryModal(old) {
@@ -683,30 +874,33 @@ function fileToImage(file) {
 
 /* ---------- Events ---------- */
 
-document.body.addEventListener("click", e => {
-  const el = e.target.closest("[data-action]");
-  if (!el) return;
-  const pt = selected();
-  const action = el.dataset.action;
-
-  if (action === "view") {
+/* Click actions: one small handler per data-action value, dispatched from
+   a single body listener. Handlers re-read state by id so a stale click
+   after a re-render can never touch the wrong record. */
+const clickActions = {
+  view(el) {
     if (ui.view !== el.dataset.view) {
       ui.view = el.dataset.view;
       ui.collapsedIssues.clear();
     }
     render();
-  } else if (action === "new-playtest") {
-    playtestModal(null);
-  } else if (action === "select") {
-    state.selected = el.dataset.id;
-    render();
-  } else if (action === "status" && pt) {
+  },
+  "new-playtest"() { playtestModal(null); },
+  select(el) { state.selected = el.dataset.id; render(); },
+  status(el) {
+    const pt = selected();
+    if (!pt) return;
     pt.status = el.dataset.status;
     save();
     render();
-  } else if (action === "edit-playtest" && pt) {
-    playtestModal(pt);
-  } else if (action === "delete-playtest" && pt) {
+  },
+  "edit-playtest"() {
+    const pt = selected();
+    if (pt) playtestModal(pt);
+  },
+  "delete-playtest"() {
+    const pt = selected();
+    if (!pt) return;
     const n = issuesOf(pt.id).length;
     if (!confirm(`Delete "${pt.name}"?${n ? ` Its ${n} issue report(s) go with it.` : ""}`)) return;
     state.playtests = state.playtests.filter(p => p.id !== pt.id);
@@ -714,33 +908,91 @@ document.body.addEventListener("click", e => {
     state.selected = state.playtests.length ? state.playtests[0].id : null;
     save();
     render();
-  } else if (action === "view-issues") {
+  },
+  "view-issues"(el) {
     ui.view = "issues";
     ui.collapsedIssues.clear();
     ui.filter = { category: "all", source: el.dataset.id };
     render();
-  } else if (action === "filter") {
+  },
+  "new-meeting"() { meetingModal(null); },
+  "select-meeting"(el) {
+    state.selectedMeeting = el.dataset.id;
+    ui.expandedTopics.clear();
+    render();
+  },
+  "edit-meeting"() {
+    const m = mtById(state.selectedMeeting);
+    if (m) meetingModal(m);
+  },
+  "delete-meeting"() {
+    const m = mtById(state.selectedMeeting);
+    if (!m) return;
+    if (!confirm(`Delete meeting "${m.title}"?`)) return;
+    state.meetings = state.meetings.filter(x => x.id !== m.id);
+    state.selectedMeeting = state.meetings.length ? state.meetings[0].id : null;
+    ui.expandedTopics.clear();
+    save();
+    render();
+  },
+  "expand-topic"(el) {
+    if (ui.expandedTopics.has(el.dataset.id)) ui.expandedTopics.delete(el.dataset.id);
+    else ui.expandedTopics.add(el.dataset.id);
+    render();
+  },
+  "edit-topic"(el) {
+    ui.editingTopic = el.dataset.id;
+    ui.refocus = `input[data-edit-topic="${el.dataset.id}"]`;
+    render();
+  },
+  "delete-topic"(el) {
+    const m = mtById(state.selectedMeeting);
+    if (!m) return;
+    m.topics = m.topics.filter(t => t.id !== el.dataset.id);
+    ui.expandedTopics.delete(el.dataset.id);
+    save();
+    render();
+  },
+  "edit-point"(el) {
+    ui.editingPoint = el.dataset.id;
+    ui.refocus = `input[data-edit-point="${el.dataset.id}"]`;
+    render();
+  },
+  "delete-point"(el) {
+    const m = mtById(state.selectedMeeting);
+    const t = m && m.topics.find(x => x.id === el.dataset.topic);
+    if (!t) return;
+    t.points = t.points.filter(p => p.id !== el.dataset.id);
+    save();
+    render();
+  },
+  filter(el) {
     ui.filter[el.dataset.group] = el.dataset.value;
     render();
-  } else if (action === "clear-filters") {
+  },
+  "clear-filters"() {
     ui.filter.category = "all";
     ui.filter.source = "all";
     render();
-  } else if (action === "rename-category") {
+  },
+  "rename-category"(el, e) {
     e.stopPropagation();
     renameCategoryModal(el.dataset.name);
-  } else if (action === "pick-rename-color") {
+  },
+  "pick-rename-color"(el, e) {
     e.stopPropagation();
     document.getElementById("rename-color").value = el.dataset.color;
     el.closest(".swatch-row").querySelectorAll(".swatch")
       .forEach(s => s.classList.toggle("on", s === el));
-  } else if (action === "pick-newcat-color") {
+  },
+  "pick-newcat-color"(el, e) {
     e.stopPropagation();
     const pendingName = document.querySelector(".add-cat input");
     if (pendingName) ui.newCatName = pendingName.value;
     ui.newCatColor = el.dataset.color;
     render();
-  } else if (action === "delete-category") {
+  },
+  "delete-category"(el, e) {
     e.stopPropagation();
     const name = el.dataset.name;
     const inUse = state.issues.filter(i => i.category === name).length;
@@ -750,31 +1002,41 @@ document.body.addEventListener("click", e => {
     if (ui.filter.category === name) ui.filter.category = "all";
     save();
     render();
-  } else if (action === "new-issue") {
+  },
+  "new-issue"() {
     if (ui.view === "playtests") ui.view = "issues";
     issueModal(ui.filter.source !== "all" ? ui.filter.source : GENERAL);
-  } else if (action === "edit-issue") {
+  },
+  "edit-issue"(el) {
     const iss = state.issues.find(i => i.id === el.dataset.id);
     if (iss) issueModal(null, iss);
-  } else if (action === "expand-issue") {
+  },
+  "expand-issue"(el) {
     if (ui.collapsedIssues.has(el.dataset.id)) ui.collapsedIssues.delete(el.dataset.id);
     else ui.collapsedIssues.add(el.dataset.id);
     render();
-  } else if (action === "delete-issue") {
+  },
+  "delete-issue"(el) {
     state.issues = state.issues.filter(i => i.id !== el.dataset.id);
     save();
     render();
-  } else if (action === "lightbox") {
+  },
+  lightbox(el) {
     document.getElementById("lightbox-img").src = el.dataset.src;
     document.getElementById("lightbox").hidden = false;
-  } else if (action === "close-modal") {
-    closeModal();
-  } else if (action === "export") {
-    doExport();
-  } else if (action === "import") {
-    document.getElementById("import-file").click();
-  }
+  },
+  "close-modal"() { closeModal(); },
+  "export"() { doExport(); },
+  "import"() { document.getElementById("import-file").click(); },
+};
+
+document.body.addEventListener("click", e => {
+  const el = e.target.closest("[data-action]");
+  if (!el) return;
+  const fn = clickActions[el.dataset.action];
+  if (fn) fn(el, e);
 });
+
 
 /* Label drag-reorder: category rows accept HTML5 drags. The visible order
    is state.categories order, so a completed drop just reorders that array. */
@@ -826,6 +1088,58 @@ document.body.addEventListener("dragend", () => {
   clearDragMarks();
 });
 
+/* Topic drag-reorder: planner rows accept HTML5 drags; array order is
+   agenda order, so a completed drop reorders m.topics. */
+let dragTopic = null;
+
+function clearTopicDragMarks() {
+  document.querySelectorAll(".check-row.drag-before, .check-row.drag-after")
+    .forEach(el => el.classList.remove("drag-before", "drag-after"));
+}
+
+document.body.addEventListener("dragstart", e => {
+  const el = e.target.closest("[data-drag-topic]");
+  if (!el) return;
+  dragTopic = el.dataset.dragTopic;
+  e.dataTransfer.effectAllowed = "move";
+  e.dataTransfer.setData("text/plain", dragTopic);
+});
+
+document.body.addEventListener("dragover", e => {
+  const el = e.target.closest("[data-drag-topic]");
+  if (!el || !dragTopic) return;
+  e.preventDefault();
+  e.dataTransfer.dropEffect = "move";
+  const box = el.getBoundingClientRect();
+  clearTopicDragMarks();
+  el.classList.add((e.clientY - box.top) < box.height / 2 ? "drag-before" : "drag-after");
+});
+
+document.body.addEventListener("drop", e => {
+  const el = e.target.closest("[data-drag-topic]");
+  if (!el || !dragTopic) return;
+  e.preventDefault();
+  const m = mtById(state.selectedMeeting);
+  if (!m) { dragTopic = null; clearTopicDragMarks(); return; }
+  const from = m.topics.findIndex(t => t.id === dragTopic);
+  const targetId = el.dataset.dragTopic;
+  if (from < 0 || targetId === dragTopic) { dragTopic = null; clearTopicDragMarks(); return; }
+  const box = el.getBoundingClientRect();
+  const before = (e.clientY - box.top) < box.height / 2;
+  const [moved] = m.topics.splice(from, 1);
+  let to = m.topics.findIndex(t => t.id === targetId);
+  if (to < 0) to = m.topics.length; else if (!before) to += 1;
+  m.topics.splice(to, 0, moved);
+  dragTopic = null;
+  save();
+  render();
+});
+
+document.body.addEventListener("dragend", () => {
+  dragTopic = null;
+  clearTopicDragMarks();
+});
+
 function doExport() {
   const blob = new Blob([JSON.stringify(state, null, 2)], { type: "application/json" });
   const a = document.createElement("a");
@@ -835,46 +1149,57 @@ function doExport() {
   URL.revokeObjectURL(a.href);
 }
 
+function handleImportFile(target) {
+  const file = target.files[0];
+  file.text().then(text => {
+    let data;
+    try { data = JSON.parse(text); } catch { alert("Import failed: invalid JSON."); return; }
+    let next = null;
+    if (data && data.version === 2 && Array.isArray(data.playtests)) {
+      next = normalizeV2(data);
+    } else if (data && Array.isArray(data.playtests)) {
+      next = normalizeV2(migrateFromV1(data));
+    }
+    if (!next) { alert("Import failed: not a recognized backup file."); return; }
+    if (!confirm(`Import ${next.playtests.length} playtest(s), ${next.issues.length} issue(s), ${next.meetings.length} meeting(s)? This replaces current data.`)) return;
+    Object.assign(state, next);
+    state.selected = state.playtests.length ? state.playtests[0].id : null;
+    state.selectedMeeting = state.meetings.length ? state.meetings[0].id : null;
+    save();
+    render();
+  });
+  target.value = "";
+}
+
+/* Shared done-toggle: finds the checkbox row, resolves the record, flips
+   done. Returns true when this target owned the event. */
+function toggleDone(target, selector, lookup) {
+  const box = target.closest(selector);
+  if (!box) return false;
+  const rec = lookup(box);
+  if (rec) { rec.done = box.checked; save(); render(); }
+  return true;
+}
+
 document.body.addEventListener("change", e => {
   const target = e.target;
-
-  if (target.id === "import-file" && target.files[0]) {
-    const file = target.files[0];
-    file.text().then(text => {
-      let data;
-      try { data = JSON.parse(text); } catch { alert("Import failed: invalid JSON."); return; }
-      let next = null;
-      if (data && data.version === 2 && Array.isArray(data.playtests)) {
-        next = normalizeV2(data);
-      } else if (data && Array.isArray(data.playtests)) {
-        next = normalizeV2(migrateFromV1(data));
-      }
-      if (!next) { alert("Import failed: not a recognized backup file."); return; }
-      if (!confirm(`Import ${next.playtests.length} playtest(s), ${next.issues.length} issue(s)? This replaces current data.`)) return;
-      Object.assign(state, next);
-      state.selected = state.playtests.length ? state.playtests[0].id : null;
-      save();
-      render();
-    });
-    target.value = "";
-    return;
-  }
-
-  const box = target.closest('[data-action="toggle-item"]');
-  if (box) {
-    const pt = selected();
-    const item = pt && pt.checklist.find(i => i.id === box.dataset.id);
-    if (item) { item.done = box.checked; save(); render(); }
-    return;
-  }
-
+  if (target.id === "import-file" && target.files[0]) { handleImportFile(target); return; }
+  if (toggleDone(target, '[data-action="toggle-item"]',
+      box => { const pt = selected(); return pt && pt.checklist.find(i => i.id === box.dataset.id); })) return;
+  if (toggleDone(target, '[data-action="toggle-topic"]',
+      box => { const m = mtById(state.selectedMeeting); return m && m.topics.find(x => x.id === box.dataset.id); })) return;
+  if (toggleDone(target, '[data-action="toggle-point"]',
+      box => {
+        const m = mtById(state.selectedMeeting);
+        const t = m && m.topics.find(x => x.id === box.dataset.topic);
+        return t && t.points.find(x => x.id === box.dataset.id);
+      })) return;
   const catSel = target.closest('[data-action="set-category"]');
   if (catSel) {
     const issue = state.issues.find(i => i.id === catSel.dataset.id);
     if (issue) { issue.category = catSel.value; save(); render(); }
     return;
   }
-
   const srcSel = target.closest('[data-action="set-source"]');
   if (srcSel) {
     const issue = state.issues.find(i => i.id === srcSel.dataset.id);
@@ -882,22 +1207,21 @@ document.body.addEventListener("change", e => {
   }
 });
 
-/* Forms: checklist add, category add, playtest create/edit. */
-document.body.addEventListener("submit", e => {
-  const form = e.target.closest("form");
-  if (!form) return;
-  e.preventDefault();
-  const pt = selected();
 
-  if (form.dataset.form === "add-item" && pt) {
+/* Forms: checklist add, label add/rename, meeting create/edit, topic and
+   talking-point add, playtest create/edit. One handler per data-form value. */
+const formHandlers = {
+  "add-item"(form) {
+    const pt = selected();
+    if (!pt) return;
     const text = new FormData(form).get("text").toString().trim();
-    if (text) {
-      pt.checklist.push({ id: uid(), text, done: false });
-      ui.refocus = '[data-form="add-item"] input[name="text"]';
-      save();
-      render();
-    }
-  } else if (form.dataset.form === "add-category") {
+    if (!text) return;
+    pt.checklist.push({ id: uid(), text, done: false });
+    ui.refocus = '[data-form="add-item"] input[name="text"]';
+    save();
+    render();
+  },
+  "add-category"(form) {
     const name = new FormData(form).get("name").toString().trim();
     if (!name) return;
     if (state.categories.some(c => c.name.toLowerCase() === name.toLowerCase())) { alert("Label exists."); return; }
@@ -909,7 +1233,8 @@ document.body.addEventListener("submit", e => {
     ui.filter.category = name;
     save();
     render();
-  } else if (form.dataset.form === "rename-category") {
+  },
+  "rename-category"(form) {
     const old = modalRoot.__renameOld || "";
     const fd = new FormData(form);
     const next = String(fd.get("name")).trim();
@@ -925,7 +1250,57 @@ document.body.addEventListener("submit", e => {
     save();
     closeModal();
     render();
-  } else if (form.dataset.form === "playtest") {
+  },
+  "meeting"(form) {
+    const fd = new FormData(form);
+    const title = String(fd.get("title")).trim();
+    const date = String(fd.get("date"));
+    const lines = String(fd.get("topics")).split("\n").map(t => t.trim()).filter(Boolean);
+    if (!title || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return;
+    const editing = mtById(modalRoot.__editMeetingId || "");
+    if (editing) {
+      const used = new Set();
+      editing.title = title;
+      editing.date = date;
+      editing.topics = lines.map(text => {
+        const hit = editing.topics.find(t => !used.has(t.id)
+          && t.text.toLowerCase() === text.toLowerCase());
+        if (hit) { used.add(hit.id); return hit; }
+        return normalizeTopic({ text });
+      });
+    } else {
+      const fresh = normalizeMeeting({ id: uid(), title, date, topics: lines, created: Date.now() });
+      state.meetings.push(fresh);
+      state.selectedMeeting = fresh.id;
+      ui.view = "meetings";
+    }
+    save();
+    closeModal();
+    render();
+  },
+  "add-topic"(form) {
+    const m = mtById(state.selectedMeeting);
+    const text = new FormData(form).get("text").toString().trim();
+    if (m && text) {
+      m.topics.push(normalizeTopic({ text }));
+      ui.refocus = '[data-form="add-topic"] input[name="text"]';
+      save();
+      render();
+    }
+  },
+  "add-point"(form) {
+    const m = mtById(state.selectedMeeting);
+    const t = m && m.topics.find(x => x.id === form.dataset.topic);
+    const text = new FormData(form).get("text").toString().trim();
+    if (t && text) {
+      t.points.push(normalizePoint({ text }));
+      ui.expandedTopics.add(t.id);
+      ui.refocus = `[data-form="add-point"][data-topic="${t.id}"] input[name="text"]`;
+      save();
+      render();
+    }
+  },
+  "playtest"(form) {
     const fd = new FormData(form);
     const name = String(fd.get("name")).trim();
     const date = String(fd.get("date"));
@@ -945,7 +1320,15 @@ document.body.addEventListener("submit", e => {
     save();
     closeModal();
     render();
-  }
+  },
+};
+
+document.body.addEventListener("submit", e => {
+  const form = e.target.closest("form");
+  if (!form) return;
+  e.preventDefault();
+  const fn = formHandlers[form.dataset.form];
+  if (fn) fn(form);
 });
 
 /* Keys: Escape closes overlays and cancels inline edits; Enter commits edits. */
@@ -957,8 +1340,10 @@ document.body.addEventListener("keydown", e => {
       closeModal();
     }
     const input = document.activeElement;
-    if (input && input.matches("[data-edit-item]")) {
+    if (input && input.matches("[data-edit-item], [data-edit-topic], [data-edit-point]")) {
       ui.editingItem = null;
+      ui.editingTopic = null;
+      ui.editingPoint = null;
       ui.cancelEdit = true;
       render();
     }
@@ -967,12 +1352,16 @@ document.body.addEventListener("keydown", e => {
   if (e.key === "Enter") {
     const input = document.activeElement;
     if (input && input.matches("[data-edit-item]")) commitItemEdit(input);
+    if (input && input.matches("[data-edit-topic]")) commitTopicEdit(input);
+    if (input && input.matches("[data-edit-point]")) commitPointEdit(input);
   }
 });
 
 document.body.addEventListener("blur", e => {
   const input = e.target;
   if (input && input.matches && input.matches("[data-edit-item]")) commitItemEdit(input);
+  if (input && input.matches && input.matches("[data-edit-topic]")) commitTopicEdit(input);
+  if (input && input.matches && input.matches("[data-edit-point]")) commitPointEdit(input);
 }, true);
 
 function commitItemEdit(input) {
@@ -986,6 +1375,29 @@ function commitItemEdit(input) {
   render();
 }
 
+function commitTopicEdit(input) {
+  if (ui.cancelEdit) { ui.cancelEdit = false; return; }
+  const m = mtById(state.selectedMeeting);
+  const t = m && m.topics.find(x => x.id === input.dataset.editTopic);
+  ui.editingTopic = null;
+  if (!t) { render(); return; }
+  const text = input.value.trim();
+  if (text && text !== t.text) { t.text = text; save(); }
+  render();
+}
+
+function commitPointEdit(input) {
+  if (ui.cancelEdit) { ui.cancelEdit = false; return; }
+  const m = mtById(state.selectedMeeting);
+  const t = m && m.topics.find(x => x.id === input.dataset.topic);
+  const p = t && t.points.find(x => x.id === input.dataset.editPoint);
+  ui.editingPoint = null;
+  if (!p) { render(); return; }
+  const text = input.value.trim();
+  if (text && text !== p.text) { p.text = text; save(); }
+  render();
+}
+
 document.getElementById("lightbox").addEventListener("click", () => {
   document.getElementById("lightbox").hidden = true;
 });
@@ -993,4 +1405,8 @@ document.getElementById("lightbox").addEventListener("click", () => {
 /* ---------- Boot ---------- */
 
 if (state.playtests.length) state.selected = state.playtests[0].id;
+if (state.meetings.length) {
+  const byDate = state.meetings.slice().sort((a, b) => a.date.localeCompare(b.date) || a.created - b.created);
+  state.selectedMeeting = (byDate.find(m => m.date >= todayISO()) || byDate[0]).id;
+}
 render();

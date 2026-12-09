@@ -12,16 +12,17 @@ All persistence happens in the browser. `loadState()` reads localStorage key `sy
 
 `serve.py` wraps `http.server.SimpleHTTPRequestHandler` to add `Cache-Control: no-cache` on every response. That exists because plain `python -m http.server` sends no cache headers and browsers showed a stale board after deploys. `tests/check_headers.py` guards that behavior.
 
-Data model v2: playtests hold checklists only. Issues and suggestions are top-level records tagged with a source (a playtest id or the literal `"general"`) and a user-named color category. Severities are a fixed list (`SEVERITIES`).
+Data model v2: playtests hold checklists only. Issues and suggestions are top-level records tagged with a source (a playtest id or the literal `"general"`) and a user-named color category. Severities are a fixed list (`SEVERITIES`). Meetings are top-level records with a title, a date (YYYY-MM-DD), a list of discussion topics, and a created timestamp; `normalizeV2` treats the `meetings` collection as additive and defaults it to empty for pre-Meetings saves. Each topic is an object (`text`, `done`, `points[]`) and each point an object (`text`, `done`); plain-string topics from earlier saves are upgraded on load by `normalizeTopic`.
 
 ## 2. Codemap
 
 | Module | Lives in | What it does |
 |---|---|---|
-| Store and schema | `assets/app.js` top section: `STORE_KEY`, `OLD_KEY`, `normalizeV2`, `normalizePlaytest`, `normalizeIssue`, `normalizeCategories`, `migrateFromV1`, `loadState`, `save` | Load, migrate, normalize, and persist the whole board state |
+| Store and schema | `assets/app.js` top section: `STORE_KEY`, `OLD_KEY`, `normalizeV2`, `normalizePlaytest`, `normalizeIssue`, `normalizeMeeting`, `normalizeTopic`, `normalizePoint`, `normalizeCategories`, `migrateFromV1`, `loadState`, `save` | Load, migrate, normalize, and persist the whole board state |
 | Rendering | `assets/app.js`: `render`, `renderSidebar`, `renderDetail`, the `*HTML` builders (`playtestsSidebarHTML`, `issuesSidebarHTML`, `playtestDetailHTML`, `issueCardHTML`, `checklistHTML`) | Rebuild sidebar and detail panes from state as HTML strings |
-| Modals | `assets/app.js`: `openDialog`, `closeModal`, `playtestModal`, `issueModal`, `renameCategoryModal` | Create/edit dialogs including file attachments via `fileToImage` |
-| Interactions | `assets/app.js`: `commitItemEdit`, drag-reorder handlers (`clearDragMarks`), export/import (`doExport`, `import-file` input) | Inline edits, label reordering, JSON backup |
+| Modals | `assets/app.js`: `openDialog`, `closeModal`, `playtestModal`, `issueModal`, `renameCategoryModal`, `meetingModal` | Create/edit dialogs including file attachments via `fileToImage` |
+| Meetings view | `assets/app.js`: `normalizeMeeting`, `normalizeTopic`, `normalizePoint`, `meetingHint`, `meetingsSidebarHTML`, `meetingsDetailHTML`, `topicsHTML` | Meeting planner: topics with talking points, discussed/done checkboxes, inline rename, drag-reorder, progress bar |
+| Interactions | `assets/app.js`: `clickActions`, `formHandlers`, `toggleDone`, `commitItemEdit`, drag-reorder handlers (`clearDragMarks`), export/import (`doExport`, `import-file` input) | Dispatch-map event handlers (one entry per `data-action`/`data-form`), inline edits, label reordering, JSON backup |
 | Server | `serve.py` | Static file serving with `Cache-Control: no-cache` |
 | Header regression test | `tests/check_headers.py` | Proves 200-with-header then conditional-GET 304 |
 | Style and shell | `index.html`, `assets/app.css` | Static shell (`#sidebar`, `#detail`, `#modal-root`, `#lightbox`) and all styling |
