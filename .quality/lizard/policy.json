@@ -1,0 +1,6 @@
+{
+  "mode": "changed",
+  "max_ccn": 15,
+  "integration_ref": "refs/remotes/origin/main",
+  "exclude": []
+}

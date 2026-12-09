@@ -1,0 +1,6 @@
+#!/bin/sh
+# Keep graphify-out/ current after a merge or pull changes the working tree.
+# Covers true merges, fast-forward merges, and git pull. Fail open.
+command -v graphify >/dev/null 2>&1 || exit 0
+graphify update . >/dev/null 2>&1 || exit 0
+exit 0

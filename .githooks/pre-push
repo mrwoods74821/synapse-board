@@ -1,0 +1,60 @@
+#!/bin/sh
+# Run enabled Lizard checks before the pinned MegaLinter scan.
+# Blocking: exits 1 to stop the push when the scan reports errors.
+# MegaLinter can pass when Docker is unavailable.
+fail() {
+    echo "PUSH BLOCKED: $1" >&2
+    echo "Fix the findings and push again, or use --no-verify to override." >&2
+    exit 1
+}
+ROOT="$(git rev-parse --show-toplevel 2>/dev/null)" || exit 0
+# Finish the Lizard checks for every outgoing branch before probing Docker.
+quality="$ROOT/.quality/lizard"
+scan_megalinter=false
+while read -r local_ref local_sha remote_ref remote_sha; do
+    case "$local_sha" in *[!0]*) ;; *) continue ;; esac
+    [ "$local_sha" != "$remote_sha" ] || continue
+    case "$local_ref" in refs/heads/*|HEAD) scan_megalinter=true ;; esac
+    case "$remote_ref" in refs/heads/*) ;; *) continue ;; esac
+    if git --no-replace-objects cat-file -e \
+        "$local_sha:.quality/lizard/policy.json" 2>/dev/null; then
+        python="$quality/.venv/bin/python"
+        [ -x "$python" ] || python="$quality/.venv/Scripts/python.exe"
+        [ -x "$python" ] || fail "Lizard runtime missing. Set it up before pushing."
+        "$python" "$quality/lizard_check.py" --head "$local_sha" --base "$remote_sha" ||
+            fail "Lizard check failed for $remote_ref at $local_sha"
+    fi
+done
+[ "$scan_megalinter" = true ] || exit 0
+
+[ -f "$ROOT/.mega-linter.yml" ] || exit 0
+command -v docker >/dev/null 2>&1 || exit 0
+# An installed binary proves nothing: a stopped engine can hang
+# instead of failing fast (upstream megalinter-check engine preflight).
+# Probe with a bound, then fail open on an unhealthy engine.
+if ! timeout 10 docker info >/dev/null 2>&1; then
+    echo "pre-push: docker engine not responding, skipping MegaLinter gate" >&2
+    exit 0
+fi
+
+# Single source of truth: the image is derived from .mega-linter.yml,
+# so the flavor and version live only in the config.
+MEGALINTER_VERSION="$(sed -n 's/^MEGALINTER_VERSION:[[:space:]]*//p' \
+    "$ROOT/.mega-linter.yml" | tr -d '\"'"'"' \r')"
+MEGALINTER_FLAVOR="$(sed -n 's/^MEGALINTER_FLAVOR:[[:space:]]*//p' \
+    "$ROOT/.mega-linter.yml" | tr -d '\"'"'"' \r')"
+[ -n "$MEGALINTER_VERSION" ] || exit 0
+[ -n "$MEGALINTER_FLAVOR" ] || MEGALINTER_FLAVOR=all
+case "$MEGALINTER_FLAVOR" in
+    all) IMAGE="ghcr.io/oxsecurity/megalinter:${MEGALINTER_VERSION}" ;;
+    *) IMAGE="ghcr.io/oxsecurity/megalinter-${MEGALINTER_FLAVOR}:${MEGALINTER_VERSION}" ;;
+esac
+
+if ! timeout 300 docker run --rm --network none \
+    -v "$ROOT:/tmp/lint:rw" \
+    -e MEGALINTER_UID="$(id -u)" -e MEGALINTER_GID="$(id -g)" \
+    -e HOME=/home/megalinter \
+    "$IMAGE" >/dev/null 2>&1; then
+    fail "MegaLinter scan reported findings"
+fi
+exit 0

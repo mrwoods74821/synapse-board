@@ -1,0 +1,33 @@
+#!/bin/sh
+# Git matches pathspecs against the index. No shell parsing of filenames.
+changed() {
+    git diff --cached --quiet --no-ext-diff --no-renames "$@" 2>/dev/null
+    [ "$?" = 1 ]
+}
+
+# Every non-document change can affect usage, including extensionless tools.
+# Markdown, text manuals and conventional documentation trees count as docs.
+set -- ':(icase,glob)**/README*' ':(icase,glob)**/*.md' \
+    ':(icase,glob)**/*.rst' ':(icase,glob)**/*.adoc' \
+    ':(glob)**/docs/**' ':(glob)**/doc/**'
+if changed -- && ! changed -- "$@"; then
+    echo 'ADVISORY: this commit changes files without a documentation update.'
+    echo 'Check whether the README or other project documentation needs a change.'
+fi
+
+# Keep project-specific decision triggers in this list.
+if changed -- ':(icase,glob)**/ARCHITECTURE.md' ':(glob)**/Makefile' \
+    ':(glob)**/plugin.yaml' ':(glob)**/pyproject.toml' \
+    ':(glob)**/package.json' ':(glob)**/Cargo.toml' ':(glob)**/go.mod' \
+    ':(glob)**/*compose*.yml' ':(glob)**/*compose*.yaml' \
+    ':(glob)**/.github/workflows/**'; then
+    set -- ':(icase,glob)**/adr/**' ':(icase,glob)**/decisions/**'
+    if ! changed --diff-filter=ACM -- "$@"; then
+        if [ -n "$(git ls-files -- "$@" 2>/dev/null)" ]; then
+            echo 'ADVISORY: if this change makes an architectural decision, record it in the existing ADR log.'
+        else
+            echo 'ADVISORY: no tracked ADR records matched. If this change makes a decision, consider starting a log.'
+        fi
+    fi
+fi
+exit 0

@@ -1,0 +1,57 @@
+# synapse-board: Architecture
+
+> A local-first, offline playtest coordinator: one vanilla JS single-page app holds all state in localStorage, and a 28-line Python server exists only to force revalidation headers.
+> Linked: `VISION.md` (why it exists), `AGENTS.md` (how to work here),
+> `PLAN.md` (what happens next).
+
+## 1. Overview
+
+The board coordinates Project Synapse playtesting for one user. There is no backend API and no build step: `index.html` loads `assets/app.js` and `assets/app.css` directly, and the app renders a sidebar-plus-detail board from a single in-memory `state` object.
+
+All persistence happens in the browser. `loadState()` reads localStorage key `synapse.board.tests.v2`, normalizes every record on the way in, and falls back to migrating the older `synapse.board.tests.v1` shape. `save()` writes the same key. JSON export and import are file downloads and uploads handled entirely client-side.
+
+`serve.py` wraps `http.server.SimpleHTTPRequestHandler` to add `Cache-Control: no-cache` on every response. That exists because plain `python -m http.server` sends no cache headers and browsers showed a stale board after deploys. `tests/check_headers.py` guards that behavior.
+
+Data model v2: playtests hold checklists only. Issues and suggestions are top-level records tagged with a source (a playtest id or the literal `"general"`) and a user-named color category. Severities are a fixed list (`SEVERITIES`).
+
+## 2. Codemap
+
+| Module | Lives in | What it does |
+|---|---|---|
+| Store and schema | `assets/app.js` top section: `STORE_KEY`, `OLD_KEY`, `normalizeV2`, `normalizePlaytest`, `normalizeIssue`, `normalizeCategories`, `migrateFromV1`, `loadState`, `save` | Load, migrate, normalize, and persist the whole board state |
+| Rendering | `assets/app.js`: `render`, `renderSidebar`, `renderDetail`, the `*HTML` builders (`playtestsSidebarHTML`, `issuesSidebarHTML`, `playtestDetailHTML`, `issueCardHTML`, `checklistHTML`) | Rebuild sidebar and detail panes from state as HTML strings |
+| Modals | `assets/app.js`: `openDialog`, `closeModal`, `playtestModal`, `issueModal`, `renameCategoryModal` | Create/edit dialogs including file attachments via `fileToImage` |
+| Interactions | `assets/app.js`: `commitItemEdit`, drag-reorder handlers (`clearDragMarks`), export/import (`doExport`, `import-file` input) | Inline edits, label reordering, JSON backup |
+| Server | `serve.py` | Static file serving with `Cache-Control: no-cache` |
+| Header regression test | `tests/check_headers.py` | Proves 200-with-header then conditional-GET 304 |
+| Style and shell | `index.html`, `assets/app.css` | Static shell (`#sidebar`, `#detail`, `#modal-root`, `#lightbox`) and all styling |
+| Quality tooling | `.quality/lizard/`, `.mega-linter.yml`, `.githooks/` | Complexity gate, lint scan config, Git hooks |
+
+State flows one way: events mutate `state`, then call `save()` and `render()`. There is no router; view switching is `state.view` plus the nav in `viewNavHTML`. The server has zero application logic.
+
+## 3. Invariants and boundaries
+
+- `assets/app.js` makes no network calls (no fetch, XHR, or WebSocket). Data crosses the boundary only through localStorage and the export/import file inputs.
+- Every persisted record passes through a `normalize*` function on load before any code reads it. Unknown or hand-edited fields must not reach the renderers.
+- The store version gates schema changes: `loadState` accepts `version === 2` and migrates v1; new schemas bump the key and add a migration, never silently reinterpret v2.
+- `serve.py` stays logic-free beyond headers. Anything with behavior belongs in app.js.
+- Severity values are the fixed `SEVERITIES` list. Only categories (labels) are user-defined.
+
+## 4. Cross-cutting concerns
+
+- HTML escaping: `esc()` in `assets/app.js` guards every interpolated value; screenshot ids and dates are generated helpers (`uid`, `todayISO`).
+- Color safety: `safeColor` validates user-picked label colors against a palette fallback.
+- Storage failure handling: `save()` swallows quota errors in try/catch; export is the user's backup path.
+- Cache policy: every response carries `Cache-Control: no-cache`; `tests/check_headers.py` is the canonical check.
+
+## 5. Technology and data
+
+- Language: vanilla ES2020 JavaScript (no framework, no build step); Python 3 standard library for serving
+- Frameworks: none
+- Storage: browser localStorage under `synapse.board.tests.v2` (v1 auto-migrated); JSON export/import files for backups
+- Testing: `python3 tests/check_headers.py` (stdlib only, no pytest)
+- External services: none
+
+## 6. Drift review
+
+Last confirmed accurate: 2026-12-09.

@@ -1,1 +1,42 @@
 __pycache__/
+
+# --- Python ---
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+dist/
+build/
+
+# --- Node (present in mixed projects) ---
+node_modules/
+
+# --- Editors / OS ---
+.idea/
+.vscode/
+*.swp
+.DS_Store
+
+# --- Secrets (never commit) ---
+.env
+.env.*
+*.pem
+*.key
+
+# --- Graphify (regenerable) ---
+graphify-out/
+
+# --- Lint output (regenerable) ---
+/megalinter-reports/
+.ruff_cache/
+
+# --- Hermes (plans, ledgers, session state) ---
+.hermes/
+/.worktrees/
+
+# --- Logs / scratch ---
+*.log
+.cache/
+
+# --- Lizard runtime ---
+/.quality/lizard/.venv/
