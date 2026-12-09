@@ -1026,15 +1026,23 @@ function renameCategoryModal(old, kind) {
   input.select();
 }
 
-/* Dialog body for issues and suggestions; split out of issueModal so the
-   template's conditionals stay their own unit (complexity gate). */
-function issueModalFormHTML(editing, editIssue, curType, curSource, curCat) {
+/* Select contents for the issue form, kept out of the template so both
+   units stay under the complexity gate. */
+function issueFormOptions(editing, editIssue, curType, curSource, curCat) {
   const srcOpts = [GENERAL, ...state.playtests.map(p => p.id)].map(id =>
     `<option value="${id}" ${id === curSource ? "selected" : ""}>${esc(sourceName(id))}</option>`).join("");
-  const modalCats = labelListFor(curType).slice();
-  if (curCat && !modalCats.some(c => c.name === curCat)) modalCats.push({ name: curCat });
-  const catOpts = ["", ...modalCats.map(c => c.name)].map(c =>
+  const cats = labelListFor(curType).slice();
+  if (curCat && !cats.some(c => c.name === curCat)) cats.push({ name: curCat });
+  const catOpts = ["", ...cats.map(c => c.name)].map(c =>
     `<option value="${esc(c)}" ${c === curCat ? "selected" : ""}>${esc(catName(c))}</option>`).join("");
+  const curSev = editing ? editIssue.severity : "medium";
+  const sevOpts = SEVERITIES.map(s =>
+    `<option value="${s}" ${s === curSev ? "selected" : ""}>${s[0].toUpperCase() + s.slice(1)}</option>`).join("");
+  return { srcOpts, catOpts, sevOpts };
+}
+
+function issueModalFormHTML(editing, editIssue, curType, curSource, curCat) {
+  const { srcOpts, catOpts, sevOpts } = issueFormOptions(editing, editIssue, curType, curSource, curCat);
   const title = editing ? "Edit entry" : (curType === "suggestion" ? "New suggestion" : "Report issue");
   const idea = curType === "suggestion";
   const submit = editing ? "Save changes" : (idea ? "Add suggest" : "Add report");
@@ -1060,9 +1068,7 @@ function issueModalFormHTML(editing, editIssue, curType, curSource, curCat) {
         </div>
         <div class="field">
           <label for="is-sev">Severity</label>
-          <select id="is-sev" name="severity">
-            ${SEVERITIES.map(s => `<option value="${s}" ${s === (editing ? editIssue.severity : "medium") ? "selected" : ""}>${s[0].toUpperCase() + s.slice(1)}</option>`).join("")}
-          </select>
+          <select id="is-sev" name="severity">${sevOpts}</select>
         </div>
       </div>
       <div class="field-row">
