@@ -941,6 +941,13 @@ const fmtSize = n => n >= 1073741824 ? `${(n / 1073741824).toFixed(1)} GB`
   : `${Math.max(1, Math.round(n / 1024))} KB`;
 const stampSec = ms => SynapseTranscribe.stamp(ms / 1000);
 
+/* A recording can be up to 10 GB (long meetings). Files above
+   REC_AUTO_TRANSCRIBE are stored but not auto-transcribed — a multi-GB
+   one-shot POST to the gateway would hang the tab — so they wait for the
+   user to press Create transcript. */
+const REC_MAX_BYTES = 10 * 1073741824;
+const REC_AUTO_TRANSCRIBE = 500 * 1048576;
+
 function recStatusHTML(rec) {
   const st = ui.rec[rec.id] || {};
   if (st.busy) return `<span class="rec-status rec-busy">${esc(st.detail || "Working…")}</span>`;
@@ -1019,6 +1026,7 @@ function recordingsHTML(m) {
         <input id="recording-file" type="file" accept="audio/*,video/*" aria-label="Recording file">
         <button type="submit" class="btn">Add recording</button>
       </form>
+      <p class="rec-hint">Audio or video up to ${fmtSize(REC_MAX_BYTES)} — enough for a meeting over an hour. Anything over ${fmtSize(REC_AUTO_TRANSCRIBE)} is stored but transcribed only when you press Create transcript.</p>
       ${transcribeReady() ? "" : '<p class="dialog-hint">Transcription is not configured yet — open “Transcription” at the bottom left to set your gateway URL and key.</p>'}
     </div>`;
 }
@@ -2120,7 +2128,10 @@ const formHandlers = {
     const input = form.querySelector('input[type="file"]');
     const file = input && input.files && input.files[0];
     if (!m || !file) { alert("Choose an audio or video file first."); return; }
-    if (file.size > 500 * 1048576) { alert("Keep recordings under 500 MB."); return; }
+    if (file.size > REC_MAX_BYTES) {
+      alert(`That file is ${fmtSize(file.size)} — over the ${fmtSize(REC_MAX_BYTES)} limit for one recording.`);
+      return;
+    }
     const id = uid();
     SynapseMedia.requestPersistence();
     SynapseMedia.putBlob(id, file, file.type).then(() => {
@@ -2129,8 +2140,15 @@ const formHandlers = {
       ui.rec[id] = { loaded: true, url: URL.createObjectURL(file), transcript: null, error: "" };
       save();
       render();
-      if (transcribeReady()) transcribeById(id);
-    }).catch(err => alert("Could not store the recording in this browser: " + err));
+      // Large files wait for a manual Create transcript so we never POST gigabytes by surprise.
+      if (transcribeReady() && file.size <= REC_AUTO_TRANSCRIBE) transcribeById(id);
+    }).catch(err => {
+      const name = (err && err.name) || "";
+      const quota = name === "QuotaExceededError" || name === "NotAllowedError";
+      alert(quota
+        ? `This browser is out of storage for a ${fmtSize(file.size)} recording. Free up disk space (or this site's storage) and try again.`
+        : `Could not store the ${fmtSize(file.size)} recording in this browser: ${err}`);
+    });
   },
   "transcribe-settings"(form) {
     const fd = new FormData(form);

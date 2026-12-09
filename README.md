@@ -61,6 +61,11 @@ board moves between browsers through Export/Import for its text; the media
 stays on the device that recorded it. The endpoint must allow CORS from the
 site origin (Bifrost does by default).
 
+Uploads accept audio or video up to **10 GB** per recording — enough for a
+meeting over an hour. A recording over 500 MB is stored but **not** transcribed
+automatically (so gigabytes are never POSTed to the gateway by surprise); press
+**Create transcript** on it when you want the transcript.
+
 ## Tests
 
 ```bash
