@@ -21,7 +21,8 @@ The board's core feature set (playtests, issues, suggestions, labels, export/imp
 | 8 | Trash bin | Deleting playtests, meetings, reports, and suggestions files them in `state.trash` (Trash dialog with Restore / Delete now / Empty trash); entries permanently delete 3 hours after removal, swept at boot and every 60 s; restoring a playtest restores its linked reports | Browser checks pass: 4-kind delete round-trip, restore cascade, purge-now, expired entry removed at boot, deletion persists across reload, sidebar count and dialog render verified |
 | 9 | Meeting docs and live state | Link documents (any http/https URL) to meetings; a timed meeting becomes Active at its start time; with a duration it closes when the duration elapses, with no duration it stays Active until End meeting records the occurrence date (`manualEndedDates`) | Browser checks pass: doc add/delete round-trip with scheme auto-fill, Active chip at start time, duration window respected, End meeting deactivates and moves to Past, state survives reload |
 | 10 | Manual meeting status | Auto / Active / Archived segmented control in the meeting header plus a Status field in the meeting dialog, mirroring playtests; manual choices persist through the sweep, End meeting releases an Active meeting back to automatic handling, rescheduling an archived meeting returns it to Auto | Browser checks pass: pin Active survives reload on an expired meeting, pin Archived survives reload on a future meeting, End clears Active, dialog preselects and changes status, zero console errors |
-| 11 | Next feature | To be set by Elijah | TBD |
+| 11 | Plain agenda topics | Meeting topics and talking points are a plain list, not a checklist: no topic/point checkboxes, no discussed counts or progress bar; add, rename, delete, talking-point nesting, and drag-reorder stay | Browser checks pass: zero checkboxes inside the meeting agenda, card shows "N topics", legacy discussed flags dropped on load without breaking rows, drag-reorder still works |
+| 12 | Next feature | To be set by Elijah | TBD |
 
 ## 3. Next tasks
 
@@ -43,8 +44,10 @@ The board's core feature set (playtests, issues, suggestions, labels, export/imp
   - **Acceptance**: doc links (with optional label) add/delete from the meeting detail and open in a new tab; a meeting with a start time shows ● Active in lists and detail once the time passes, with a duration only inside the window; without a duration it stays Active until End meeting, which moves it to Past marked Ended and persists across reload; verified in the browser 2026-12-09
 - [x] Give meetings playtest-style manual status control (milestone 10)
   - **Acceptance**: Auto / Active / Archived segment in the meeting header and a Status field in the dialog; Active pins ● Active (even past its window), Archived pins Past with an Archived hint, both survive boot and 60-second sweeps; End meeting releases a pinned Active meeting to automatic handling and marks the occurrence ended; rescheduling an archived meeting flips it back to Auto; verified in the browser and by ad-hoc checks (27 assertions) 2026-12-09
-- [ ] Get Elijah's next board feature and write it into this file as milestone 11 tasks (milestone 11)
-  - **Acceptance**: milestone 11 rows carry observable Done-when criteria
+- [x] Make meeting topics a plain agenda list instead of a checklist (milestone 11)
+  - **Acceptance**: no checkboxes on topics or talking points, no discussed count or progress bar; sidebar card shows "N topics"; legacy `done` flags are dropped on load; add/rename/delete/nesting/drag-reorder unaffected; verified in the browser and by ad-hoc checks 2026-12-09
+- [ ] Get Elijah's next board feature and write it into this file as milestone 12 tasks (milestone 12)
+  - **Acceptance**: milestone 12 rows carry observable Done-when criteria
 
 ## 4. Decisions
 
